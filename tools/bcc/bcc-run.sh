@@ -4,6 +4,7 @@
 #   tools/bcc/bcc-run.sh compile src/tui/theme.cpp      # one file, shows output
 #   tools/bcc/bcc-run.sh sweep                            # everything, table + message counts
 #   tools/bcc/bcc-run.sh probe t_stdmap.cpp               # one file, compiler+linker, run it
+#   tools/bcc/bcc-run.sh gui-probe [tools/bcc/probe_winui.cpp]  # a Win32 GUI image: -tW, run, show its log
 #
 # Why wine rather than the Windows box: bcc32 through the remote shell costs
 # seconds per file and every measurement is a round trip; here the compiler is
@@ -124,6 +125,42 @@ case "${1:-}" in
         ( cd "$OUT" && wine "$base.exe" 2>&1 )
     fi
     exit $rc
+    ;;
+  gui-probe)
+    # Compile, link and run a Win32 GUI probe.  -tW does the three things a
+    # windowed image needs that a console one does not: the window startup
+    # object, the windowing subsystem, and the RTL matched to that startup.
+    # Measured, because the hand-written link is a trap: ilink32 with
+    # c0w32.obj and import32.lib+cw32.lib leaves the RTL's own names --
+    # __turboFloat, __setargv__, __setenvp__, __GetExceptDLLinfoInternal --
+    # unresolved, and (a second finding) its options need a leading '-', since
+    # bare `ap v s x` is read as four object files.
+    #
+    # A GUI image has no console to talk into, exactly like atuipm, so a probe
+    # writes a log file beside itself.  Run with $OUT as the working directory
+    # and print that afterwards; the timeout is because the probe then sits in
+    # a message loop until a key arrives, and nobody is typing here.
+    shift
+    f=${1:-tools/bcc/probe_winui.cpp}
+    base=$(basename "$f" .cpp)
+    rm -f "$OUT/$base.exe" "$OUT/$base.log"
+    ( cd "$OUT" && wine "$BCC32" -tW -e"$base.exe" $COPTS \
+          "$(wpath "$ROOT/$f")" > cur.log 2>&1 ); rc=$?
+    noise < "$OUT/cur.log"
+    # The positive check is the image, same rule as a compile: no errors and no
+    # image is not a clean link, it is a link that did not happen.
+    if [ ! -f "$OUT/$base.exe" ]; then
+        echo "bcc-run: no executable produced (rc $rc)" >&2
+        exit 1
+    fi
+    echo "linked $OUT/$base.exe ($(wc -c < "$OUT/$base.exe") bytes)"
+    ( cd "$OUT" && timeout "${GUI_PROBE_SECONDS:-8}" wine "$base.exe" >/dev/null 2>&1 )
+    echo "--- $base.log:"
+    if [ -f "$OUT/$base.log" ]; then
+        tr -d '\r' < "$OUT/$base.log"
+    else
+        echo "(the probe wrote nothing -- it did not reach WinMain)"
+    fi
     ;;
   sweep)
     # source/platform is not swept, because it is not built: that tree is the
