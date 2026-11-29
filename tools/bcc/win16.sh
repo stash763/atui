@@ -1,10 +1,19 @@
 #!/bin/bash
 # win16.sh -- drive Borland C++ 5.02's 16-bit Windows target from this machine.
 #
-#   tools/bcc/win16.sh compile tools/bcc/probe_win16_net.cpp   # one file -> object
-#   tools/bcc/win16.sh link    probe_win16_net                 # tlink what is there
-#   tools/bcc/win16.sh implib  winsock.lib /path/to/WINSOCK.DLL # an import library
-#   tools/bcc/win16.sh probe   tools/bcc/probe_win16_net.cpp   # all of it, plus the image
+#   tools/bcc/win16.sh implib  winsock.lib /path/to/WINSOCK.DLL  # an import library
+#   tools/bcc/win16.sh compile tools/bcc/probe_win16_net.cpp     # one file -> object
+#   tools/bcc/win16.sh link    IMAGE OBJ [OBJ...]                # tlink named objects
+#   tools/bcc/win16.sh probe   tools/bcc/probe_win16_net.cpp     # compile, link, show the image
+#
+# Objects accumulate in $WIN16_OUT across compiles and their names are shortened
+# for DOS (see shorten), so `link` takes them by name once there is more than one
+# in there.  With no objects named it links everything and says so.
+#
+# A Win16 build needs a WINSOCK.DLL where its loader can find one; on Windows 10
+# that means beside the image (measured -- see the header of
+# tools/bcc/probe_win16_net.cpp), and tools/bcc/probe_win16_start.cpp is the
+# control that shows whether an image starts at all.
 #
 # One toolchain, two emulators, because the tools are not all the same kind of
 # file (measured with `file`, which is the first thing to ask here):
@@ -85,10 +94,19 @@ dosbox_link() {
     } > "$conf"
     rm -f "$OUT/TLINK.LOG" "$OUT/${name^^}.EXE" "$OUT/${name^^}.MAP"
     timeout "${DOSBOX_TIMEOUT:-240}" dosbox -conf "$conf" >/dev/null 2>&1
-    if [ -f "$OUT/TLINK.LOG" ]; then
-        tr -d '\r' < "$OUT/TLINK.LOG"
-    else
+    if [ ! -f "$OUT/TLINK.LOG" ]; then
         echo "win16.sh: no TLINK.LOG -- DOSBox did not run (is dosbox installed?)"
+        return 1
+    fi
+    tr -d '\r' < "$OUT/TLINK.LOG"
+    # An image is NOT the proof of a link here.  Measured: a link with twelve
+    # undefined symbols still writes PROBE_01.EXE, 46041 bytes, whose module
+    # reference table simply leaves WINSOCK out -- a load image that cannot work.
+    # So the answer is read from the log: a clean link is one whose log holds no
+    # error line, not one whose file exists.
+    if grep -qE '^(Error|Fatal):' "$OUT/TLINK.LOG"; then
+        echo "win16.sh: link FAILED (see above).  tlink wrote" \
+             "$OUT/${name^^}.EXE anyway; that file is not a link."
         return 1
     fi
 }
@@ -179,12 +197,27 @@ case "${1:-}" in
     compile_one "$f"
     ;;
   link)
-    shift; name=$(shorten "$1")
-    objs=$(cd "$OUT" && ls *.obj 2>/dev/null | tr '\n' ' ' | sed 's/ $//')
-    [ -n "$objs" ] || { echo "no objects in $OUT -- run compile first"; exit 2; }
-    dfile=$(def_name "$name")
+    # Which objects is the caller's business: $OUT accumulates across compiles,
+    # so "link everything in $OUT" silently drags in an earlier probe and reports
+    # its unresolved symbols.  Objects may be named after the image; if none are,
+    # everything is used and the line says so.
+    shift; name=$(shorten "$1"); shift
+    if [ $# -gt 0 ]; then
+        objs=""
+        for o in "$@"; do
+            s=$(shorten "$(basename "$o" .obj)")
+            [ -f "$OUT/$s.obj" ] || { echo "no object $OUT/$s.obj -- compile it first"; exit 2; }
+            objs="$objs $s.obj"
+        done
+        objs=$(echo $objs)
+    else
+        objs=$(cd "$OUT" && ls *.obj 2>/dev/null | tr '\n' ' ' | sed 's/ $//')
+        [ -n "$objs" ] || { echo "no objects in $OUT -- run compile first"; exit 2; }
+        echo "linking every object in $OUT: $objs"
+    fi
+    dfile=$(def_name)
     write_def "$name" "$dfile"
-    dosbox_link "$name" "$objs" "$dfile"
+    dosbox_link "$name" "$objs" "$dfile" || exit 1
     exe="$OUT/${name^^}.EXE"
     [ -f "$exe" ] || { echo "no image produced"; exit 1; }
     echo "linked $exe ($(wc -c < "$exe") bytes): $(file -b "$exe")"
@@ -219,7 +252,7 @@ case "${1:-}" in
     base=$(shorten "$(basename "$f" .cpp)")
     dfile=$(def_name)
     write_def "$base" "$dfile"
-    dosbox_link "$base" "$base.obj" "$dfile"
+    dosbox_link "$base" "$base.obj" "$dfile" || exit 1
     exe="$OUT/${base^^}.EXE"
     [ -f "$exe" ] || { echo "no image produced"; exit 1; }
     echo "image: $exe ($(wc -c < "$exe") bytes) -- $(file -b "$exe")"

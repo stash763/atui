@@ -604,6 +604,129 @@ before restructuring anything to suit it. The OS/2 build is the template for thi
 shape of work -- `tools/os2/build.cmd` is 926 lines of learned facts, and it did
 not get written in one go.
 
+Landed so far, all of it from this Linux box against an installed BC5 (the Wine
+prefix `Win32`; `tools/bcc/bcc-run.sh` drives the 32-bit target and
+`tools/bcc/win16.sh` the 16-bit one, each documented with what it measured):
+
+*The era build, `bcc32 -tW`.* 246 of 246 sources compile with no message at all --
+tvision's 180 classic `source/tvision` files on top of atui's 66 -- the image
+links (a hand-written `ilink32` line, since BC5 has no project driver for it), and
+its `--judge-check` output is 14 of 14 identical to g++'s. The console TUI paints
+and takes input under Wine. `tdump` reads the import table, which is how one
+post-era entry point (`GetNumberOfConsoleMouseButtons`) was found and moved behind
+a run-time resolution instead of a link-time one. The language gaps BC5 found are
+fixed portably and each measurement is written at the site: `compat/bcc/include/`
+for the headers 5.02 lacks, `core::int64` for `long long`, `core::findEntry` and
+`core::clearMap` for the map and ICE workarounds, `ATUI_WAIT_FOR_ANSWERS_BOOL` for
+`std::cv_status`.
+
+*The 16-bit target, `bcc.exe -tW`.* 193 of 246 compile clean, and the failures are
+three known things rather than a wall: two files of tvision's (`tvcursor.cpp`,
+`tvwrite.cpp`) that `#error` asking for their 16-bit ASM siblings, and
+`tprogram.cpp`, whose `resizeScreen` calls `allocateScreenBuffer` and
+`freeScreenBuffer` -- declared only in the `__FLAT__` branch of `hardware.h`. The
+application layer fails for two reasons only: it is told it is Win32 (the socket
+and thread arms branch on `_WIN32`), and 16-bit Borland C++ has no 64-bit integer
+type at all. `<windows.h>` dispatches on `__FLAT__` to a header that calls itself
+"Version 3.10" with `WINVER` 0x030a, and the 16-bit libraries and startup objects
+are all there (`c0ws`..`c0wc`, `cws`..`cwc`, `import.lib`).
+
+*Windows 3.1 networking: yes, and measured end to end.* BC5 ships no 16-bit winsock
+import library, which is not the same as shipping no way to the network:
+`INCLUDE\winsock.h` is the Winsock 1.1 header (every prototype `PASCAL FAR`), and
+`implib` builds the import library from a 16-bit `WINSOCK.DLL` -- 6,144 bytes from
+a Trumpet stack, the 1.1 set plus Trumpet's `TCP*` extensions and `WEP`.
+`tools/bcc/probe_win16_net.cpp` calls what the transport calls, links against that
+library, and runs: `WSAStartup` returns version 1.1 ("16-bit Windows Sockets",
+status "Running."), `socket` returns a descriptor, `connect` succeeds, `send`
+reports 39 bytes, and `recv` brings back `HTTP/1.0 200 OK` -- a server on the Linux
+host logged the same request independently. Windows 10 was enough to measure that:
+it ships its own 16-bit winsock (`System32\WINSOCK.DLL`, 2,864 bytes, an NE whose
+version information calls itself "Windows Socket 16-Bit DLL" 3.10). What networking
+still costs is design, not toolchain: no threads, so a socket is driven from the
+message loop (`WSAAsyncSelect`, or `FIONBIO` with `select`, and
+`WSACancelBlockingCall` to break a blocking call); no 64-bit integer type; and a
+Win16 build must not be told it is a Win32 one. Winsock 1.1 is a fourth arm of the
+seam `src/net` already has three of (`sock_win`, `sock_posix`, `sock_os2`).
+
+*Rules that only the 16-bit tools taught* (each measured, all in `tools/bcc/win16.sh`
+where they apply): one toolchain is two emulators, because `bcc.exe`, `implib.exe`
+and `tdump.exe` are PE32 under Wine while `tlink.exe` is a 16-bit NE that Wine hands
+to DOSBox; `bcc.exe` has no `-o<object>`, so the object lands beside the source;
+`tlink` cannot open a long-named object and reads the module-definition filename
+through an eleven-character buffer, so a Win16 build names its objects and its `.def`
+for DOS; DOSBox writes 8.3 upper-case names and its shell has no `2>&1`, so a link's
+answer is `TLINK.LOG`; **an image is not proof of a link** -- `tlink` writes a
+46,041-byte `PROBE_01.EXE` with twelve undefined symbols and leaves the module out of
+the import table, so `win16.sh` reads the log, not the file; and the 16-bit import
+search does not find `WINSOCK.DLL` where Windows 10 keeps it -- the probe's image
+would not start, without an error dialog or an event-log entry, until a copy sat in
+the image's own directory. The control that says so is
+`tools/bcc/probe_win16_start.cpp`: built the same way, importing only KERNEL, it
+started and wrote its log in that same directory the whole time. The probe's first
+log line is now the diagnostic for exactly that, because a 16-bit image that fails
+to load says nothing at all -- and its exit code is not evidence either (measured:
+the control's `WinMain` returned 7 and the loader reported 0).
+
+*The gate this is safe under.* Nothing here moves until the Linux gates (three
+configures plus the selftest), the era sweep, and the OS/2 build are all green, and
+the two real targets are re-run: MSVC 14.16 on the 32-bit Windows 10 box took 664 of
+664 files identical, built 284 of 284, self-test 159 passed / 0 failed / 2 skipped,
+`--judge-check` 14 of 14; OS/2 (Open Watcom 1.9 on `GPCVM`) took 66 of 66, links,
+runs, `--judge-check` 16 of 16. Wine is not a Win98 console and NTVDM is not
+Windows 3.1: what those give is a compile-and-link answer plus a run answer from the
+loader that is actually there.
+
+**P7 -- A Windows GUI front.** The Windows console front (P4) is the whole
+program: it reads the console input buffer, writes the console screen buffer, and
+blocks in `ReadConsoleInput`. There is a second shape to atui's front on the
+shelves -- `atuipm`, the OS/2 Presentation Manager build, which is one hardware
+translation unit answering `THardwareInfo`'s 28 members for a window instead of a
+console, an eyes file that paints the tvision buffer into that window, a message
+loop standing where `readConsole` was, and one native dialog per kit dialog. The
+Windows equivalent is that file over USER32 and GDI, and it is the route to
+Windows 3.1 as well: the same driver shape with `WIN16` headers, since tvision's
+classic driver already covers both.
+
+Decided, with the reason:
+
+*Generalise the PM seams; do not add a Windows-only kit.* `THardwareInfo::windowed()`
+is the run-time switch and stays the only one; `gPmDialogs` is one native-dialog
+kit shared by both windowed fronts, grown one dialog at a time and null-initialised
+so an unimplemented dialog says so rather than lying. Nothing in `src/` asks which
+window system it is in.
+*Win32 first, Win16 second.* The Win32 GUI front builds with the compiler whose
+whole path is already proven end to end (BC5 `bcc32 -tW`, and MSVC once the classic
+layer is measured there -- a separate question, not assumed). The 16-bit build reuses
+the driver shape once it exists.
+
+`tools/bcc/probe_winui.cpp`, built by `tools/bcc/bcc-run.sh gui-probe`, answered the
+questions a plan cannot: how the GUI image is linked by hand, what `WinMain`'s
+declaration has to say (`extern "C" int APIENTRY`: `-tW` pre-declares `__stdcall`,
+and a hand-linked `c0w32.obj` wants the undecorated name), whether
+`MsgWaitForMultipleObjects` exists in this SDK and works (it does, 258 after 47 ms --
+the primitive `waitForEvents(timeoutMs)` needs, since a windowed front cannot block in
+a console read), and what the key model is (`WM_KEYDOWN`'s `wParam` is the virtual key,
+the scan code is in `lParam` bits 16..23 for `WM_KEYDOWN` and `WM_CHAR` alike,
+`WM_SYSCHAR` is the Alt channel, and injected Unicode arrives as vk `E7` with scan 0,
+so the character channel has to be `WM_CHAR` and cannot be rebuilt from key events).
+
+The measurement that decides a design point: the image paints a cell grid out of a
+buffer on both targets, and the grids are different sizes. Wine's fixed font is
+Courier 8x13, giving 79x28 cells from a 640x400 window; the Windows 10 box gives
+Fixedsys 8x15 and 78x24. A cell is whatever the platform's fixed font says it is, so
+geometry is measured from `TEXTMETRIC` at start-up and never assumed -- which is also
+where the two header gotchas live: BC5's Win32 `TEXTMETRIC` is the Windows 3.1 struct
+with no `tmFaceName` (ask `GetTextFace`), and `CS_KBTABLES` is `CS_KEYCVTWINDOW` under
+that header.
+
+Still to do, in order: the gate macros (`hardware.h` splits `__FLAT__` from what a
+console driver needs, so a GUI driver wants a second marker of its own), then
+`hardwwin.cpp` implementing all 28 members with honest no-answers where a windowed
+front has nothing to say, then the window that paints the buffer, then the message
+loop wiring `waitForEvents` to `MsgWaitForMultipleObjects`, then dialogs one at a
+time. "MSVC plus the classic driver" is its own measured question and unproven.
+
 ## Open questions
 
 1. Generator, runtime library, `_WIN32_WINNT` floor -- the three decisions above
@@ -620,3 +743,12 @@ not get written in one go.
 6. Should `--self-test` be extended to assert the Windows-specific behaviours we
    measure, so a regression on any host shows up as a test failure rather than a
    remembered fact?
+7. Where does a Windows 3.1 build run for real? The network path is measured against
+   Windows 10's own 16-bit winsock, which answers Winsock 1.1 and is not the stack a
+   3.x machine would give -- Trumpet's async select, its blocking-call behaviour and
+   its `WSACancelBlockingCall` are unmeasured, and the file that proves the API binds
+   says so rather than implying otherwise.
+8. What does a 16-bit build do about the standard library where a 64-bit integer is
+   concerned? `core::int64` covers the compiler's missing `long long`, but formatting
+   and reading one in 16-bit C has no `%lld`, and the app layer's durations and
+   sizes assume there is a 64-bit `off_t` and `time_t` behind the API.
