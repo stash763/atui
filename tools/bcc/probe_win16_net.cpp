@@ -35,27 +35,40 @@
    says why in words -- the stack's own version string, the resolved address, the
    byte counts.
 
-   Two things had to be measured to get a Win16 image to the network at all, and
-   both are rules rather than details:
+    Windows 10 ships a 16-bit winsock and the loader finds it.  The file is
+    C:\Windows\System32\WINSOCK.DLL (2,864 bytes, an NE whose version information
+    calls itself "Windows Socket 16-Bit DLL", file version 3.10, internal name
+    WINSOCK).  Measured with this image and nothing else on the search path -- no
+    WINSOCK.DLL in the image's directory, none in C:\Windows, both verified absent
+    before each run -- twelve runs in a row started and completed: WSAStartup 1.1
+    ("16-bit Windows Sockets", status "Running."), a socket, connect, send, and a
+    recv returning the server's response, which that server logged independently.
+    gethostbyname works through it as well, and the strongest form of the test is
+    the loopback: /h=localhost /p=18080 resolved to 127.0.0.1, connected to a
+    listener running on the Windows box, sent 35 bytes (which that listener wrote
+    out: "GET / HTTP/1.0", "Host: localhost"), and received the reply.  A wrong
+    port gave WSAECONNREFUSED (10061), which is the stack answering correctly rather
+    than this program failing quietly.
 
-     * Windows 10 does ship a 16-bit winsock, as C:\Windows\System32\WINSOCK.DLL
-       (2,864 bytes, an NE whose version information calls itself "Windows Socket
-       16-Bit DLL", file version 3.10, internal name WINSOCK).  Through it
-       WSAStartup(0x0101) returns 0 with version 1.1, description "16-bit Windows
-       Sockets", status "Running.", and socket() returns a real descriptor.
-     * knowing it exists is not the same as the loader finding it.  Measured: our
-       image imported WINSOCK and would not start -- no WinMain, so not even the
-       first line of its log appeared, and no error dialog and no event log entry
-       either -- and the same image ran as soon as a copy of that WINSOCK.DLL was
-       placed in the image's own directory.  The 16-bit import search on this
-       loader does not reach the one place the file is.  A control built without
-       the WINSOCK import started in the same directory the whole time, which is
-       how the two were told apart.
+    This file claimed the opposite once, and the claim was wrong in a way worth
+    keeping: the image had not failed to load.  A stale image had been run and
+    compared against a log name the current build no longer used, and the check for
+    "did it finish" raced the writing of the log.  Three cheap guards came out of
+    that, and they are why the probe looks like this: `win16.sh probe` prints the
+    image's sha256 so a transfer can be checked against the build; the first log
+    line says what the run was asked to do (peer and command line); and each stage
+    writes its line as it is reached, so a partial log localises a stop instead of
+    looking like a program that never started.
 
-   That is a loader difference, not a Winsock one: on a real Windows 3.x machine
-   WINSOCK.DLL lives in the Windows directory, which is where that search looks.
-   It does mean the 3.1 build has to say where its WINSOCK comes from, and that a
-   failure to start has to be diagnosed by whether the log's first line exists.
+    What is strict here is 16-bit C, not the loader.  Small model, and the API and
+    the C library disagree about pointer size: WinMain's command line is a FAR
+    pointer, so reading it through a near `char *` silently reads the data segment
+    instead (measured: a first parser reported a peer named "w:"), and small-model
+    printf's %s is near, so a far string is copied near before it is printed.  The
+    library side is as picky: atoi takes a near pointer, and handing it the far
+    command-line token turned /p=18080 into port 196.  Every crossing between the
+    two copies.  Warnings are on for this file (-w in WIN16_FLAGS) so the next one
+    surfaces at compile time rather than in a log.
 
    What networking still costs on 3.1, now that the toolchain is not the
    objection: every entry point src/net uses is in Winsock 1.1 -- inet_pton and
@@ -118,54 +131,76 @@ static void say( const char *fmt, ... )
 
 /* The peer to talk to, so the probe can be aimed at whatever is listening
    without rebuilding it:  PROBE_01 /h=<host> /p=<port>.
-   Marked arguments, not bare positionals, for a reason measured here: what a
-   16-bit Windows program receives as WinMain's command line is the loader's
-   business, and under NTVDM it arrives with the module name in front of it --
-   the first bare-token version of this probe read the drive letter out of that
-   and dutifully tried to connect to a host named "w:".  Anything without the
-   marker is ignored.
+   Marked arguments, because a 16-bit Windows program's command line deserves no
+   confidence about what the loader put in front of it.
+
+   Far, and only far: WinMain's command line is an LPSTR, which in a 16-bit
+   program is a FAR pointer, and this file builds in the small model where an
+   ordinary char * is near.  Reading it through a near pointer silently works
+   about as well as it looks -- measured, the first version of this parser
+   assigned lpCmd to a `char *`, saw a token that was whatever sat at that offset
+   in the data segment, and reported the peer as "w:".  Printing it has the same
+   trap twice over: small-model printf takes %s as near, so the far string is
+   copied into a near buffer first.  Both are the general Win16 rule in
+   miniature: every string that crosses the API boundary is far, and warnings are
+   switched on for this file (-w, in WIN16_FLAGS) to catch exactly this class.
    16-bit Winsock 1.1 has no getaddrinfo, so a dotted-quad is tried first and a
    name only second -- which is itself part of the measurement. */
 static void parse_args( LPSTR lpCmd, char *host, int *port )
 {
-    char *p = lpCmd, *end;
+    char far *p = lpCmd;
+    int n;
 
-    while ( p != 0 && *p != 0 ) {
+    if ( p == 0 )
+        return;
+    while ( *p != 0 ) {
         while ( *p == ' ' || *p == '\t' )
             p++;
-        if ( *p != '/' ) {
-            /* Not ours: skip the token, which for the first one is the module
-               name the loader put there. */
-            while ( *p != 0 && *p != ' ' && *p != '\t' )
-                p++;
-            continue;
-        }
-        if ( strncmp( p, "/h=", 3 ) == 0 ) {
+        if ( *p == 0 )
+            break;
+        if ( p[ 0 ] == '/' && p[ 1 ] == 'h' && p[ 2 ] == '=' ) {
             p += 3;
-            end = p;
-            while ( *end != 0 && *end != ' ' && *end != '\t' )
-                end++;
-            {
-                int n = 0;
-                while ( p + n < end && n < 63 ) {
-                    host[ n ] = p[ n ];
-                    n++;
-                }
-                host[ n ] = 0;
-            }
-            p = end;
+            n = 0;
+            while ( *p != 0 && *p != ' ' && *p != '\t' && n < 63 )
+                host[ n++ ] = *p++;
+            host[ n ] = 0;
         }
-        else if ( strncmp( p, "/p=", 3 ) == 0 ) {
+        else if ( p[ 0 ] == '/' && p[ 1 ] == 'p' && p[ 2 ] == '=' ) {
+            char tok[ 8 ];
             p += 3;
-            *port = atoi( p );
-            while ( *p != 0 && *p != ' ' && *p != '\t' )
-                p++;
+            /* atoi takes a near char *, and this string is in the loader's far
+               segment: handing it the far pointer straight produced port 196 for
+               "/p=18080" (measured).  Copy the token near, then convert.  This is
+               the same rule as the printing above in the other direction -- the
+               16-bit C library speaks near, the 16-bit API speaks far, and
+               everything between them is copied. */
+            n = 0;
+            while ( *p != 0 && *p != ' ' && *p != '\t' && n < (int) sizeof tok - 1 )
+                tok[ n++ ] = *p++;
+            tok[ n ] = 0;
+            *port = atoi( tok );
         }
         else {
             while ( *p != 0 && *p != ' ' && *p != '\t' )
                 p++;
         }
     }
+}
+
+/* The command line as a near string, for logging.  The tail is what a 16-bit
+   loader hands WinMain, so this is printed on every run: it is the difference
+   between knowing the arguments arrived and knowing what they said. */
+static void near_copy( LPSTR lpCmd, char *buf, int size )
+{
+    char far *p = lpCmd;
+    int n = 0;
+
+    buf[ 0 ] = 0;
+    if ( p == 0 )
+        return;
+    while ( *p != 0 && n < size - 1 )
+        buf[ n++ ] = *p++;
+    buf[ n ] = 0;
 }
 
 int PASCAL WinMain( HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow )
@@ -175,6 +210,7 @@ int PASCAL WinMain( HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow )
     SOCKET sck;
     char buf[ 512 ];
     char host[ 64 ];
+    char cmdline[ 128 ];
     int port = 8080;
     int rc, sent, got, timeout;
     hostent far *he;
@@ -183,6 +219,7 @@ int PASCAL WinMain( HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow )
 
     strcpy( host, "10.196.88.106" );
     parse_args( lpCmd, host, &port );
+    near_copy( lpCmd, cmdline, sizeof cmdline );
 
     /* Each stage gets its own exit code, because under a loader the exit code is
        the one signal that cannot be lost: 1 WSAStartup, 2 socket, 3 name,
@@ -193,7 +230,7 @@ int PASCAL WinMain( HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow )
        hint.) */
     open_log( hInst );
     say( "probe_win16_net: peer %s:%d, command line [%s], log %s\n",
-         host, port, lpCmd != 0 ? lpCmd : "(none)",
+         host, port, cmdline,
          logf != 0 ? "open" : "COULD NOT BE CREATED" );
 
     rc = WSAStartup( 0x0101, &wsa );

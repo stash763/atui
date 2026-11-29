@@ -1,22 +1,27 @@
-/* The control for a 16-bit Windows image that will not start.
+/* The control for a 16-bit Windows image: does it start, and can it write?
    ---------------------------------------------------------------------------
-   A Win16 image whose imports cannot be satisfied fails without ceremony: no
-   error dialog, no event-log entry, and nothing from the program itself, because
-   the loader stops before WinMain runs.  That is indistinguishable from a program
-   that starts and cannot write its log, which is exactly the ambiguity this file
-   resolves -- it is built the same way, from the same compiler and startup object,
-   with the same stdio and the same directory, and it imports nothing but KERNEL.
+   A Win16 image that cannot be loaded says almost nothing: no dialog you can rely
+   on, nothing in the event log, and nothing from the program, because the loader
+   stops before WinMain.  When a run produces no output at all, the two candidates
+   -- "the image never started" and "it started and its output went somewhere else"
+   -- look identical, and telling them apart needs a second program built the same
+   way, in the same directory, importing nothing but KERNEL.  That is this file.
+   If it writes its log and the other image does not, the difference is in the
+   other image; if neither writes, the question is the launcher or the directory.
 
-   Measured with tools/bcc/win16.sh and the winsock probe beside it: the winsock
-   image would not start until a copy of WINSOCK.DLL sat in its own directory,
-   while this one started the whole time and wrote its log.  That is how a missing
-   import was told apart from a broken file-system path, and it is why this is
-   worth keeping: the next silent 16-bit start failure wants the same question
-   asked the same way.
+   It measured one more thing, which is why the probes in this directory trust
+   their logs and not their exit codes: WinMain's return value did not reach the
+   launcher.  Start-Process reported 0 for this file, which returns 7 after writing
+   its log.
 
-   It also measured something about the loader.  The return value of WinMain here
-   did not reach the caller -- it reported 0 for this file's 7 -- so under NTVDM a
-   16-bit exit code is a hint and a log line is evidence.
+   History, because this file was written to disprove something in a hurry and
+   said the wrong thing while doing it: the winsock probe's image was failing to
+   produce a log, this control was producing one, and the conclusion drawn was that
+   the loader could not find WINSOCK.DLL.  That was wrong -- the loader finds it,
+   twelve runs out of twelve, with no private copy anywhere near the image.  The
+   log had been missing for a dumb reason (a stale image and a log name the current
+   build no longer used).  The control is still the right tool for the silent case;
+   it just was not the answer to this particular question.
 */
 #include <windows.h>
 #include <stdio.h>

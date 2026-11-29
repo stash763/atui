@@ -637,14 +637,20 @@ import library, which is not the same as shipping no way to the network:
 `implib` builds the import library from a 16-bit `WINSOCK.DLL` -- 6,144 bytes from
 a Trumpet stack, the 1.1 set plus Trumpet's `TCP*` extensions and `WEP`.
 `tools/bcc/probe_win16_net.cpp` calls what the transport calls, links against that
-library, and runs: `WSAStartup` returns version 1.1 ("16-bit Windows Sockets",
-status "Running."), `socket` returns a descriptor, `connect` succeeds, `send`
-reports 39 bytes, and `recv` brings back `HTTP/1.0 200 OK` -- a server on the Linux
-host logged the same request independently. Windows 10 was enough to measure that:
-it ships its own 16-bit winsock (`System32\WINSOCK.DLL`, 2,864 bytes, an NE whose
-version information calls itself "Windows Socket 16-Bit DLL" 3.10). What networking
-still costs is design, not toolchain: no threads, so a socket is driven from the
-message loop (`WSAAsyncSelect`, or `FIONBIO` with `select`, and
+library, and runs. Windows 10 was enough to measure that, because it ships its own
+16-bit winsock (`System32\WINSOCK.DLL`, 2,864 bytes, an NE whose version information
+calls itself "Windows Socket 16-Bit DLL" 3.10) and its loader finds it: with no
+`WINSOCK.DLL` in the image's directory and none in `C:\Windows`, both verified absent
+before each run, twelve runs in a row started and completed -- `WSAStartup` version
+1.1 ("16-bit Windows Sockets", status "Running."), `socket` a descriptor, `connect`
+ok, `send` 39 bytes, `recv` `HTTP/1.0 200 OK`, and the server on this Linux host
+logged the same `GET / HTTP/1.0` it answered. The loopback form of the test is the
+tightest one: `/h=localhost /p=18080` resolved with `gethostbyname` to 127.0.0.1,
+connected to a listener on the Windows box itself, sent 35 bytes that listener
+recorded, and read the reply back -- and pointing it at a wrong port produced
+`WSAECONNREFUSED`, the stack answering correctly rather than the program failing
+quietly. So name resolution is not a reason to keep a 3.1 build dumb either. What networking still costs is design, not toolchain: no threads, so a socket
+is driven from the message loop (`WSAAsyncSelect`, or `FIONBIO` with `select`, and
 `WSACancelBlockingCall` to break a blocking call); no 64-bit integer type; and a
 Win16 build must not be told it is a Win32 one. Winsock 1.1 is a fourth arm of the
 seam `src/net` already has three of (`sock_win`, `sock_posix`, `sock_os2`).
@@ -658,15 +664,28 @@ through an eleven-character buffer, so a Win16 build names its objects and its `
 for DOS; DOSBox writes 8.3 upper-case names and its shell has no `2>&1`, so a link's
 answer is `TLINK.LOG`; **an image is not proof of a link** -- `tlink` writes a
 46,041-byte `PROBE_01.EXE` with twelve undefined symbols and leaves the module out of
-the import table, so `win16.sh` reads the log, not the file; and the 16-bit import
-search does not find `WINSOCK.DLL` where Windows 10 keeps it -- the probe's image
-would not start, without an error dialog or an event-log entry, until a copy sat in
-the image's own directory. The control that says so is
-`tools/bcc/probe_win16_start.cpp`: built the same way, importing only KERNEL, it
-started and wrote its log in that same directory the whole time. The probe's first
-log line is now the diagnostic for exactly that, because a 16-bit image that fails
-to load says nothing at all -- and its exit code is not evidence either (measured:
-the control's `WinMain` returned 7 and the loader reported 0).
+the import table, so `win16.sh` reads the log, not the file, and the sha256 it prints
+is what a transfer is checked against; small-model 16-bit C where the API and the C
+library disagree about pointer size, `WinMain`'s command line being `FAR` so a near
+`char *` reads the data segment instead (a parser did that and reported a peer named
+`w:`), small-model `%s` being near, and `atoi` being near--handing it the far token
+turned `/p=18080` into port 196, so every crossing between the two copies; and
+`WinMain`'s return value not reaching the launcher (measured: 0 reported for a
+`WinMain` returning 7), so a 16-bit probe is believed through its log and not its
+exit code.
+
+**And one claim here was wrong, which is why the guards above exist.** An earlier
+entry in this section said the 16-bit import search could not find `WINSOCK.DLL` and
+that the probe only ran once a copy sat in the image's own directory. It was not the
+loader: a stale image had been run and compared against a log name the current build
+no longer wrote, and the "did it finish" check raced the log's write. The control
+built to make that judgement -- `tools/bcc/probe_win16_start.cpp`, same compiler,
+same directory, importing only KERNEL -- was right about the one thing it could
+answer, whether an image starts and writes at all; the inference from "it wrote and
+the other did not" to "the other could not load" was the mistake. A 16-bit image that
+genuinely fails to load is silent (no dialog to rely on, nothing in the event log),
+which is exactly why a missing log gets re-checked against the binary's hash before
+it gets blamed on the loader.
 
 *The gate this is safe under.* Nothing here moves until the Linux gates (three
 configures plus the selftest), the era sweep, and the OS/2 build are all green, and

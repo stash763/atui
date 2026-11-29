@@ -256,6 +256,11 @@ case "${1:-}" in
     exe="$OUT/${base^^}.EXE"
     [ -f "$exe" ] || { echo "no image produced"; exit 1; }
     echo "image: $exe ($(wc -c < "$exe") bytes) -- $(file -b "$exe")"
+    # The hash travels with the image.  This is not ceremony: a run of a stale
+    # image, checked against a log name the build had renamed, is what produced a
+    # wrong conclusion in this file's history.  Hash it here, hash it after the
+    # transfer, and the thing you ran is the thing you built.
+    echo "sha256: $(sha256sum "$exe" | cut -d' ' -f1)"
     # The module reference table is the proof of what the image will ask the
     # loader for: KERNEL and USER always, plus whatever third-party import
     # library was on the link line.
