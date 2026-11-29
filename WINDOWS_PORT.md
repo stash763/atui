@@ -674,18 +674,26 @@ turned `/p=18080` into port 196, so every crossing between the two copies; and
 `WinMain` returning 7), so a 16-bit probe is believed through its log and not its
 exit code.
 
-**And one claim here was wrong, which is why the guards above exist.** An earlier
-entry in this section said the 16-bit import search could not find `WINSOCK.DLL` and
-that the probe only ran once a copy sat in the image's own directory. It was not the
-loader: a stale image had been run and compared against a log name the current build
-no longer wrote, and the "did it finish" check raced the log's write. The control
-built to make that judgement -- `tools/bcc/probe_win16_start.cpp`, same compiler,
-same directory, importing only KERNEL -- was right about the one thing it could
-answer, whether an image starts and writes at all; the inference from "it wrote and
-the other did not" to "the other could not load" was the mistake. A 16-bit image that
-genuinely fails to load is silent (no dialog to rely on, nothing in the event log),
-which is exactly why a missing log gets re-checked against the binary's hash before
-it gets blamed on the loader.
+**And one claim here was wrong, and the reason is a rule.** An earlier entry in this
+section said the 16-bit import search could not find `WINSOCK.DLL` and that the probe
+only ran once a copy sat in the image's own directory. It was never the loader. **A
+16-bit program's file names are truncated to 8.3** -- bluntly, not into a `~1` alias
+(measured with `tools/bcc/probe_win16_start.cpp`: asking for
+`wctl_long_filename.log` produces `wctl_lon.log` on disk, so two names sharing their
+first eight characters are one file) -- and the probe's first log was named
+`probe_win16_net.log`, so it landed as `probe_wi.log` while the search looked for the
+name the program had asked for. "No output" was output under a different name. The
+apparent fix was the same artifact in a costume: the edit that moved the log beside
+the module also renamed it `PROBE.LOG`, which fits in 8.3. The image had loaded, and
+winsock had answered, from the first run.
+
+Two consequences that are not documentation tidies. For the port: every file the
+16-bit build creates -- configuration, journal, decision log, temp -- has to be
+8.3-legal and distinct in its first eight characters, because that is all the name it
+gets. For the method: a 16-bit image that genuinely fails to load is silent (no dialog
+to rely on, nothing in the event log), which is precisely why a missing file gets
+checked against the name 8.3 allows, and a run gets checked against the binary's
+sha256, before anything is blamed on the loader.
 
 *The gate this is safe under.* Nothing here moves until the Linux gates (three
 configures plus the selftest), the era sweep, and the OS/2 build are all green, and

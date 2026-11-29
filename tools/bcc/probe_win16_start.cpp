@@ -35,7 +35,23 @@ int PASCAL WinMain( HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow )
     if ( f != 0 ) {
         fprintf( f, "wctl: a Win16 app reached fopen under this loader\n" );
         fclose( f );
-        return 7;
     }
-    return 9;
+
+    /* Two files that differ only in how long their names are, because that is a
+       question this directory needed answered the hard way: a log written under a
+       long name is not necessarily found under it again (measured on NTVDM:
+       `probe_win16_net.log` came back off the disk as `probe_wi.log`, and looking
+       for the name the program asked for looked exactly like a program that had
+       never run).  What the directory says after this file runs is the answer. */
+    f = fopen( "wctl_long_filename.log", "w" );
+    if ( f != 0 ) {
+        fprintf( f, "wctl: asked for wctl_long_filename.log\n" );
+        fclose( f );
+    }
+    f = fopen( "wctl83.log", "w" );
+    if ( f != 0 ) {
+        fprintf( f, "wctl: asked for wctl83.log\n" );
+        fclose( f );
+    }
+    return f != 0 ? 7 : 9;
 }

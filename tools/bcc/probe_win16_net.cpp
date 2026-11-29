@@ -50,15 +50,27 @@
     port gave WSAECONNREFUSED (10061), which is the stack answering correctly rather
     than this program failing quietly.
 
-    This file claimed the opposite once, and the claim was wrong in a way worth
-    keeping: the image had not failed to load.  A stale image had been run and
-    compared against a log name the current build no longer used, and the check for
-    "did it finish" raced the writing of the log.  Three cheap guards came out of
-    that, and they are why the probe looks like this: `win16.sh probe` prints the
-    image's sha256 so a transfer can be checked against the build; the first log
-    line says what the run was asked to do (peer and command line); and each stage
-    writes its line as it is reached, so a partial log localises a stop instead of
-    looking like a program that never started.
+    This file claimed the opposite once, and what it had actually run into was its
+    own log file name.  A 16-bit program's file names are truncated to 8.3 by this
+    loader: the first build of this probe asked to write `probe_win16_net.log`, the
+    file on disk was `probe_wi.log`, and searching for the name the program had
+    asked for found nothing -- which is indistinguishable, from here, from an image
+    that never started.  (The truncation is blunt, not a `~1` alias: measured with
+    tools/bcc/probe_win16_start.cpp, `wctl_long_filename.log` comes back as
+    `wctl_lon.log`, so two names sharing their first eight characters are one file.)
+    The later "fix" of putting WINSOCK.DLL beside the image was the same artifact:
+    the edit that added this open_log also renamed the log to PROBE.LOG, which fits
+    in 8.3, and that was the whole difference.  The image had loaded, and winsock
+    had answered, from the first run.
+
+    Three guards came out of that, and they are why the probe looks like this:
+    `win16.sh probe` prints the image's sha256, so the thing that ran can be tied to
+    the thing that was built; the first log line says what the run was asked to do
+    (peer and command line); and each stage writes its line as it is reached, so a
+    partial log localises a stop instead of looking like a program that never
+    started.  And a 16-bit build of atui inherits the file-name rule: every file it
+    creates -- configuration, journal, decision log, temp -- has to be 8.3-legal and
+    distinct in its first eight characters, because that is all the name it gets.
 
     What is strict here is 16-bit C, not the loader.  Small model, and the API and
     the C library disagree about pointer size: WinMain's command line is a FAR
