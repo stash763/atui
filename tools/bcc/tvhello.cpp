@@ -5,7 +5,7 @@
    of undefined symbols: the classic classes were compiled, but a program that
    uses them needs a console, and the bodies of THardwareInfo were only where
    the compiler that wrote them was.  This asks the same question of the Win32
-   windowed front (tvision/source/tvision/hardwwin.cpp), and it asks it the same
+   windowed front (tvision/source/winui/hardwwin.cpp), and it asks it the same
    way -- the whole path and nothing extra: construct an application, which
    brings the screen up through the driver; insert a dialog, which marks views
    exposed; draw the desktop, which hands cells to screenWrite; then take
@@ -50,6 +50,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>      // getenv, for ATUI_IGNORE_QUIT
 
 static FILE *logf = 0;
 
@@ -117,18 +118,47 @@ static void runApp()
     /* Twelve real events, because a run that only proves the first key arrives
      * proves the first key arrives.  TProgram::getEvent is a poll: it waits
      * eventWaitTimeout() -- 20 ms -- and returns evNothing when nothing came, so
-     * the loop counts the events that are not nothing and gives up after about a
-     * minute of an unattended terminal.  Escape quits; a closed window quits by
-     * the injected Alt-X, which is what tvision's hotkey table answers. */
+     * the loop counts the events that are not nothing and stops when an
+     * unattended run has gone quiet.
+     *
+     * Two minutes of the clock, not a count of polls, for two reasons learned the
+     * slow way.  A lifetime bound is what made the first two target runs report
+     * that no input had arrived: the harness across a network is slower than a
+     * minute, and then slower than five, and both times the process had left
+     * before the keystrokes did -- a test that times out before the input does is
+     * a test of the clock.  And a poll is only 20 ms when the driver is actually
+     * waiting: with its window destroyed, one version of this loop went through
+     * 6000 polls in under a second, which measures a CPU rather than a timeout.
+     * The heartbeat is there so a log says which of the two it is looking at. */
+    const unsigned long kIdleMsToGiveUp = 120000;
     int taken = 0;
-    for( int tick = 0; tick < 3000 && taken < 12; ++tick )
+    unsigned long idleSince = GetTickCount();
+
+    /* A third of the point of this application is to be deaf on purpose.  The
+     * driver injects Alt-X when the window closes and gives the application
+     * five seconds to act before it ends the process itself; that grace can only
+     * be measured against something that ignores the injected key. */
+    const Boolean ignoreQuit = getenv( "ATUI_IGNORE_QUIT" ) != 0;
+
+    for( int poll = 0; taken < 12; ++poll )
         {
+        if( poll % 500 == 499 )
+            say( "alive: %d poll(s), %d event(s), %lu s idle\n", poll + 1, taken,
+                 (unsigned long) (GetTickCount() - idleSince) / 1000 );
         TEvent event;
 
         app.getEvent( event );
         if( event.what == evNothing )
+            {
+            if( GetTickCount() - idleSince >= kIdleMsToGiveUp )
+                {
+                say( "two minutes with nothing: giving up\n" );
+                break;
+                }
             continue;
+            }
         ++taken;
+        idleSince = GetTickCount();
 
         if( (event.what & evKeyDown) != 0 )
             say( "event %d: key what=%04X keyCode=%04X char=%02X state=%04X\n", taken,
@@ -142,13 +172,23 @@ static void runApp()
             say( "event %d: what=%04X command=%04X\n", taken, event.what,
                  event.message.command );
 
-        if( (event.what & evKeyDown) != 0
-            && (event.keyDown.keyCode == kbEsc
-                || event.keyDown.keyCode == kbAltX
-                || event.keyDown.keyCode == kbCtrlQ) )
+        /* Two ways a tvision application is told to leave: the key the driver
+         * injects when the window closes, and the command that key becomes once
+         * the hotkey table has had it (what the close box really delivers is
+         * evCommand/cmQuit, seen as `what=0100 command=0001' on the target).
+         * Treating only the key as a quit is how a closed window left this
+         * program running for its whole timeout with its window gone. */
+        const Boolean quitAsked =
+            ((event.what & evKeyDown) != 0
+             && (event.keyDown.keyCode == kbEsc
+                 || event.keyDown.keyCode == kbAltX
+                 || event.keyDown.keyCode == kbCtrlQ))
+            || ((event.what & evCommand) != 0 && event.message.command == cmQuit);
+        if( quitAsked )
             {
-            say( "quit key seen\n" );
-            break;
+            say( "quit seen%s\n", ignoreQuit ? " (ignored: ATUI_IGNORE_QUIT)" : "" );
+            if( !ignoreQuit )
+                break;
             }
         }
     say( "exiting after %d event(s): the driver's destructor gets the last words\n",

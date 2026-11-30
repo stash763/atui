@@ -774,7 +774,8 @@ mouse move, press and release arrive with cell coordinates and `mbLeftButton`; w
 application finished the driver's destructor wrote its last line, so the shutdown path
 works on a target that is not emulating anything.
 
-Three bugs, all mine, all found by running it rather than reading it:
+The first three bugs, all mine, all found by running it rather than reading it (a fourth
+came later, under "Then the target again"):
 
 * `ensureShadow()` sized the shadow from the dimensions the shadow *had* rather than the
   ones the grid has, so the first allocation was `new uchar[0]` and the `memset` after it
@@ -792,12 +793,41 @@ Three bugs, all mine, all found by running it rather than reading it:
   client area would hold and keeps drawing what is allocated, until `cmScreenChanged` and
   a layout pass make the two agree.
 
+Then the target again, with the fix, transferred over ssh and hashed against the build
+(`c150a740…` for the geometry and the input, `9c9524d2…` for the exit paths -- that build
+is the one where a harness can be made deaf on purpose). The driver asks for a 640x375
+client for an 80x25 grid and gets exactly that, in a 656x414 window: `AdjustWindowRect` is
+right against a themed Windows 10 frame, whose non-client part is 16x39. Typing `Hello9`
+again gives `48 65 6C 6C 6F 39`
+with `0x0200` on the capitals, and the driver's own line for the last of them reads `vk=231
+scan=00 ch=39`: the virtual key of an injected keystroke is meaningless (0xE7) and the
+character still arrives, which is what the `WM_CHAR` channel is for. Dragging the window
+to 900x600 logs `size 884x561 would hold 110x37; drawing 80x25 until a resize reaches
+tvision`, and the strip of client area the grid no longer covers is the console's colour 0
+rather than whatever the window manager had there.
+
+Closing the window is worth its own sentence, because it is the one path where a
+windowed front can strand an application: the close box destroys the window, the driver
+injects Alt-X, tvision's hotkey table turns it into `evCommand`/`cmQuit`, the application
+sees `quit seen` and exits, and the driver's destructor writes its last line. Measured
+with a harness deliberately deaf to that key (`tvhello`'s `ATUI_IGNORE_QUIT`): the
+injected key arrives, is refused, five seconds later the driver logs `force exit` and the
+process is gone -- and nothing runs after `ExitProcess`, so the destructor's line never
+appears on that path, which is why every log line is flushed as it is written.
+
+That run exposed a fourth bug. `PostQuitMessage` does not merely post a message: once it
+has been called in a thread, `MsgWaitForMultipleObjects` returns immediately, forever, so
+with the window gone the wait loop was not waiting -- it went through 6000 round trips in
+under a second, burning a core precisely while the grace period counted down, on hardware
+where that is the machine stopping. The wait is now a real short sleep once the window is
+destroyed, which is also what made the five-second grace measurable at all. The harness
+learned something adjacent: a bound counted in polls is only a timeout if each poll costs
+what the comment says, which is why `tvhello` bounds by clock now.
+
 Still to do, in order: resize through to `cmScreenChanged` and relayout; the clipboard
 (`requestClipboardText` answers `False` today, which is honest but not useful); then
-`gPmDialogs` dialogs one at a time. The geometry fix is measured on Wine only -- the
-laptop changed networks mid-session, so the on-target re-check of `16ca8b24…`, and with
-it the question of what a themed window frame does to `AdjustWindowRect`, is open.
-"MSVC plus the classic driver" remains its own unmeasured question.
+`gPmDialogs` dialogs one at a time. "MSVC plus the classic driver" remains its own
+unmeasured question.
 
 ## Open questions
 
