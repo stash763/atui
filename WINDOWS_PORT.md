@@ -738,21 +738,66 @@ the scan code is in `lParam` bits 16..23 for `WM_KEYDOWN` and `WM_CHAR` alike,
 `WM_SYSCHAR` is the Alt channel, and injected Unicode arrives as vk `E7` with scan 0,
 so the character channel has to be `WM_CHAR` and cannot be rebuilt from key events).
 
-The measurement that decides a design point: the image paints a cell grid out of a
-buffer on both targets, and the grids are different sizes. Wine's fixed font is
-Courier 8x13, giving 79x28 cells from a 640x400 window; the Windows 10 box gives
-Fixedsys 8x15 and 78x24. A cell is whatever the platform's fixed font says it is, so
-geometry is measured from `TEXTMETRIC` at start-up and never assumed -- which is also
-where the two header gotchas live: BC5's Win32 `TEXTMETRIC` is the Windows 3.1 struct
-with no `tmFaceName` (ask `GetTextFace`), and `CS_KBTABLES` is `CS_KEYCVTWINDOW` under
-that header.
+The measurement that decided a design point: a cell is whatever the platform's fixed font
+says it is, so geometry is read from `TEXTMETRIC` at start-up and never assumed. (The
+first draft of this paragraph quoted grids measured by painting a grid out of a memory
+bitmap; that probe was dropped before it proved anything, and the numbers a real window
+gave are in the run log further down. What is kept here is what the probe did measure.)
+Two header gotchas live in the same place: BC5's Win32 `TEXTMETRIC` is the Windows 3.1
+struct with no `tmFaceName` (ask `GetTextFace`), and `CS_KBTABLES` is `CS_KEYCVTWINDOW`
+under that header -- a style for a keyboard-layout window, which this front wants no part
+of.
 
-Still to do, in order: the gate macros (`hardware.h` splits `__FLAT__` from what a
-console driver needs, so a GUI driver wants a second marker of its own), then
-`hardwwin.cpp` implementing all 28 members with honest no-answers where a windowed
-front has nothing to say, then the window that paints the buffer, then the message
-loop wiring `waitForEvents` to `MsgWaitForMultipleObjects`, then dialogs one at a
-time. "MSVC plus the classic driver" is its own measured question and unproven.
+The first increment is built and running: `tvision/source/winui/hardwwin.cpp` answers
+`THardwareInfo` for a window, `tools/bcc/tvhello.cpp` is an application written once for
+either front, and `tools/bcc/bcc-run.sh gui-build` compiles the classic layer plus that
+pair and runs the result. Three files carry the shape: `hardware.h` gates the Borland
+console inline bodies off on `ATUI_WINUI` -- a build-wide mark, not the driver's own,
+because an image with one TU compiled without it would hold an inline console call that
+no windowed driver is ever asked to satisfy -- and `keycvt.h` holds the four key
+translation tables so that both fronts mean the same thing by construction rather than
+by copy. The front sits in `source/winui`, outside the glob every build of the layer
+uses: written into `source/tvision`, a second front is linked into every console image
+and collides with `hardwrvr.cpp` over the `THardwareInfo` statics, and a Linux configure
+measured itself picking it up for a g++ target before `source/CMakeLists.txt` said
+otherwise. Era sweep 246 of 246 clean with the tables extracted into the shared header;
+Linux fresh configure, three build directories and the selftest green.
+
+What the targets answered. Wine, image `16ca8b24…`: the fixed font is Courier 8x13, the
+driver asks for a 640x325 client area for an 80x25 grid and gets exactly that,
+`ATUI_COLS=40 ATUI_ROWS=12` gives a 320x156 client and a 40x10 desktop to tvision, and
+`ATUI_COLS=999` is refused in the log with the default kept rather than being ignored
+silently. The Windows 10 box, image `42a76465…`: a real window painting the box-drawing
+glyphs, the palette and a dialog frame; the font is Fixedsys 8x15; a typed `Hello9`
+arrives as key codes `48 65 6C 6C 6F 39` with shift state `0x0200` on the capitals, and
+mouse move, press and release arrive with cell coordinates and `mbLeftButton`; when the
+application finished the driver's destructor wrote its last line, so the shutdown path
+works on a target that is not emulating anything.
+
+Three bugs, all mine, all found by running it rather than reading it:
+
+* `ensureShadow()` sized the shadow from the dimensions the shadow *had* rather than the
+  ones the grid has, so the first allocation was `new uchar[0]` and the `memset` after it
+  wrote a screen's worth of bytes past the end. The crash appeared pages later, inside a
+  different allocation, with no line in the driver's log pointing at any of it.
+* The constructor asked `CreateWindow` for `cols*cellW` by `rows*cellH` *before* it had
+  measured the font, so it asked for zero by zero and the window manager answered with
+  its default. The logged grid was the window manager's choice -- 80x25 on one target,
+  80x28 on the other, from one binary -- and nothing in the log looked wrong, because
+  every number in it was honest about a question the driver had not asked. Font first,
+  grid second, window third, and the log now prints the request next to the answer.
+* `WM_SIZE` called the measuring helper, which assigned the new grid: the grid moved out
+  from under a shadow that had not been reallocated and an application that had not been
+  told, under a comment saying the grid stayed put. A resize now reports what the new
+  client area would hold and keeps drawing what is allocated, until `cmScreenChanged` and
+  a layout pass make the two agree.
+
+Still to do, in order: resize through to `cmScreenChanged` and relayout; the clipboard
+(`requestClipboardText` answers `False` today, which is honest but not useful); then
+`gPmDialogs` dialogs one at a time. The geometry fix is measured on Wine only -- the
+laptop changed networks mid-session, so the on-target re-check of `16ca8b24…`, and with
+it the question of what a themed window frame does to `AdjustWindowRect`, is open.
+"MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 

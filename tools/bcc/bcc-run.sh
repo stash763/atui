@@ -5,6 +5,7 @@
 #   tools/bcc/bcc-run.sh sweep                            # everything, table + message counts
 #   tools/bcc/bcc-run.sh probe t_stdmap.cpp               # one file, compiler+linker, run it
 #   tools/bcc/bcc-run.sh gui-probe [tools/bcc/probe_winui.cpp]  # a Win32 GUI image: -tW, run, show its log
+#   tools/bcc/bcc-run.sh gui-build [tools/bcc/tvhello.cpp]      # the classic layer + an app as a windowed image, run it
 #
 # Why wine rather than the Windows box: bcc32 through the remote shell costs
 # seconds per file and every measurement is a round trip; here the compiler is
@@ -160,6 +161,134 @@ case "${1:-}" in
         tr -d '\r' < "$OUT/$base.log"
     else
         echo "(the probe wrote nothing -- it did not reach WinMain)"
+    fi
+    ;;
+  gui-build)
+    # Compile and link a Win32 GUI image: the classic tvision layer plus one
+    # application file, every translation unit marked ATUI_WINUI.  hardware.h
+    # explains why that mark has to be build-wide rather than the driver's own;
+    # what it buys here is that no translation unit can inline a console call
+    # into an image whose front is a window.
+    #
+    # hardwrvr.cpp -- the console front -- is left out of the list rather than
+    # ifdef'd away: two hardware fronts in one link is a duel of duplicated
+    # symbols the linker resolves in whichever order it likes, and the only sign
+    # is a windowed image making console calls.  Same argument as
+    # tools/os2/build.cmd :pmlib, and same check after it: exactly one.
+    #
+    # Objects are cached in $GUO by mtime, and the whole cache is dropped when
+    # any header is newer than the stamp.  That is deliberately blunt: the bug
+    # this port keeps being bitten by is running something older than the source
+    # it is claimed to be built from, and a header change that leaves stale
+    # objects behind is that bug with the build system's blessing.  The layer is
+    # 179 files, so a cold pass costs minutes and an interesting question about
+    # a window costs seconds.
+    shift
+    app=${1:-tools/bcc/tvhello.cpp}
+    [ -f "$ROOT/$app" ] || { echo "not in tree: $app"; exit 2; }
+    base=$(basename "$app" .cpp)
+    GUO=${BCC_GUI_OUT:-$OUT/guio}
+    mkdir -p "$GUO" "$GUO/run"
+
+    # A windowed image is not a console program: no _CONSOLE, and the mark that
+    # picks the front.
+    GDEF=$(printf '%s' "$DEF" | sed 's/-D_CONSOLE //')
+    GDEF="$GDEF -DATUI_WINUI"
+    # The extra -I is for keycvt.h: the two fronts share it and it belongs to
+    # classic/hardwrvr.cpp's directory, and bc5 looks for a quoted include in the
+    # including file's own directory first -- which for hardwwin.cpp is winui.
+    GCOPTS="-3 -Od -w- $INC -I$(wpath "$ROOT/tvision/source/tvision") $GDEF ${BCC_FLAGS:-}"
+
+    # Any header newer than the stamp invalidates every object.
+    if [ ! -f "$GUO/.stamp" ] || [ -n "$(find "$ROOT/tvision/include" \
+         "$ROOT/tvision/source" "$ROOT/compat/bcc/include" "$ROOT/tools/bcc" \
+         -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
+        echo "gui-build: header change (or no stamp): compiling the whole layer"
+        rm -f "$GUO"/*.obj
+        touch "$GUO/.stamp"
+    fi
+
+    srcs=""
+    for f in "$ROOT"/tvision/source/tvision/*.cpp; do
+        case "$(basename "$f")" in
+            geninc.cpp) continue ;;       # a generator, not part of an image
+            hardwrvr.cpp) continue ;;     # the console front: see above
+        esac
+        srcs="$srcs $f"
+    done
+    # The windowed front, which lives outside that directory precisely so that a
+    # console build globbing it cannot link two fronts (the file's own header says
+    # why), so a windowed build has to name it.
+    for f in "$ROOT"/tvision/source/winui/*.cpp; do
+        srcs="$srcs $f"
+    done
+    srcs="$srcs $ROOT/$app"
+
+    n=0; ok=0; objs=""; appobj=""
+    for f in $srcs; do
+        obj="g_$(basename "$(dirname "$f")")_$(basename "$f" .cpp).obj"
+        if [ "$f" = "$ROOT/$app" ]; then obj="app_$base.obj"; fi
+        if [ -f "$GUO/$obj" ] && [ -z "$(find "$f" -newer "$GUO/$obj")" ]; then
+            ok=$((ok+1))
+        else
+            ( cd "$(dirname "$f")" && wine "$BCC32" -c $GCOPTS \
+                  "-o$(wpath "$GUO/$obj")" "$(basename "$f")" > "$GUO/log_$obj" 2>&1 )
+            rc=$?
+            noise < "$GUO/log_$obj" > "$GUO/log2_$obj.txt"
+            errs=$(grep -cE '^ ?(Error|Fatal) ' "$GUO/log2_$obj.txt")
+            if [ ! -f "$GUO/$obj" ]; then
+                echo "FAILED to compile $f (rc $rc, $errs messages):"
+                head -12 "$GUO/log2_$obj.txt"
+                exit 1
+            fi
+            [ "$errs" != 0 ] && echo "note: $f compiled with $errs message(s)"
+            ok=$((ok+1))
+        fi
+        n=$((n+1))
+        # The app object goes first on the link line, so it is not in $objs:
+        # passing it twice is worse than pointless -- the link answers "Public
+        # symbol 'WinMain' defined in both module tvhello.cpp and tvhello.cpp".
+        if [ "$obj" = "app_$base.obj" ]; then appobj=$(wpath "$GUO/$obj"); else
+            objs="$objs $(wpath "$GUO/$obj")"; fi
+        [ $((n % 40)) = 0 ] && echo "  .. $n of $(echo "$srcs" | wc -w) objects"
+    done
+    echo "=== $ok of $n sources ready in $GUO"
+
+    # The one-front check, in the object list rather than the image: a link that
+    # carries both drivers is not a windowed image that happens to be big.
+    both=$(printf '%s\n' $srcs | grep -cE 'hardwrvr\.cpp|hardwwin\.cpp$')
+    if [ "$both" != 1 ]; then
+        echo "gui-build: $both hardware fronts in the list; expected exactly one" >&2
+        exit 1
+    fi
+
+    # The app object first: c0w32.obj, which -tW puts at the head, wants WinMain
+    # from it, and an order the linker has to search is an order to not risk.
+    # (Passing it twice is worse than pointless: the link answers "Public symbol
+    # 'WinMain' defined in both module tvhello.cpp and tvhello.cpp".)
+    rm -f "$GUO/$base.exe" "$GUO/run/$base.log" "$GUO/run/hardwwin.log"
+    ( cd "$GUO/run" && wine "$BCC32" -tW "-e$(wpath "$GUO/$base.exe")" $GCOPTS \
+          "$appobj" $objs > "$GUO/link.log" 2>&1 ); rc=$?
+    noise < "$GUO/link.log"
+    [ ! -f "$GUO/$base.exe" ] && { echo "gui-build: no image produced (rc $rc)"; exit 1; }
+    echo "linked $GUO/$base.exe ($(wc -c < "$GUO/$base.exe") bytes)"
+    echo "sha256: $(sha256sum "$GUO/$base.exe" | cut -d' ' -f1)"
+
+    # Run it in a directory of its own: a GUI image's logs land in its working
+    # directory, and the timeout is because it sits in the window's message loop
+    # until somebody presses Escape -- and nobody is typing here.  The image is
+    # given by path and the working directory is the run directory, so the logs
+    # are not written next to the image: what ran and where it wrote are two
+    # different things and the script should not blur them.
+    ( cd "$GUO/run" && timeout "${GUI_SECONDS:-10}" wine "$(wpath "$GUO/$base.exe")" \
+          >/dev/null 2>&1 )
+    echo "--- tvhello.log:"
+    [ -f "$GUO/run/$base.log" ] && tr -d '\r' < "$GUO/run/$base.log" || echo "(none)"
+    echo "--- hardwwin.log:"
+    if [ -f "$GUO/run/hardwwin.log" ]; then
+        tr -d '\r' < "$GUO/run/hardwwin.log"
+    else
+        echo "(the driver wrote nothing: it did not reach its constructor)"
     fi
     ;;
   sweep)
