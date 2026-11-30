@@ -789,9 +789,9 @@ a fourth came with the exit paths further down:
   grid second, window third, and the log now prints the request next to the answer.
 * `WM_SIZE` called the measuring helper, which assigned the new grid: the grid moved out
   from under a shadow that had not been reallocated and an application that had not been
-  told, under a comment saying the grid stayed put. A resize now reports what the new
-  client area would hold and keeps drawing what is allocated, until `cmScreenChanged` and
-  a layout pass make the two agree.
+  told, under a comment saying the grid stayed put. The interim answer was to report what
+  the new client area would hold and keep drawing what was allocated; going through to
+  `resizeScreen` properly is further down.
 
 Then the target again, with the fix, transferred over ssh and hashed against the build
 (`c150a740…` for the geometry and the input, `9c9524d2…` for the exit paths -- that build
@@ -824,10 +824,38 @@ destroyed, which is also what made the five-second grace measurable at all. The 
 learned something adjacent: a bound counted in polls is only a timeout if each poll costs
 what the comment says, which is why `tvhello` bounds by clock now.
 
-Still to do, in order: resize through to `cmScreenChanged` and relayout; the clipboard
-(`requestClipboardText` answers `False` today, which is honest but not useful); then
-`gPmDialogs` dialogs one at a time. "MSVC plus the classic driver" remains its own
-unmeasured question.
+Resize then followed, and it went through a door that was already in the layer:
+`TProgram::resizeScreen` exists for the PM front ("the one backend that can grow a
+screen", its comment says), so the Win32 window uses that and the order `hardwspm.cpp`
+uses -- work out the grid the new client area holds, retell the driver, reallocate the
+shadow, and only then tell the application, because `resizeScreen` allocates the
+application's buffer from the hardware layer's numbers and redraws through `screenWrite`,
+which has to land in the new shadow rather than the freed one. `WM_SIZE` also arrives
+during `CreateWindow`, before there is an application, so the null test there is a
+window's ordinary first size and not defensive padding; `SIZE_MINIMIZED` is refused,
+because rebuilding the screen for an icon-sized client area prepares a screen nobody can
+see. `WM_GETMINMAXINFO` now keeps the window between the driver's own smallest and largest
+grid, so the window manager cannot drag it to a size the driver would answer by drawing
+outside the client area.
+
+Measured on both hosts with a harness that resizes its own window -- `ATUI_RESIZE_TO`,
+because a path reachable only by somebody dragging a title bar is a path that quietly
+stops working. The target grows `80x25 -> 110x37` while the application reports `grid now
+110x37, desktop 110x36`, and shrinks to `54x17 / 54x16`; the status line spans the new
+width in both directions, the dialog clips to what fits, and none of the previous screen
+is left showing. Wine agrees with the same binary at its own cell size.
+
+Reaching that path cost a build fix first. `gui-build` decided a compile had worked by
+asking whether the object file existed -- and a failed compile leaves the object from the
+last time it worked sitting there. The result was a clean link and a window still printing
+the message from code two changes behind, which is the same failure this port keeps
+meeting from the other side: a measurement that is not false but simply not about the
+thing being measured. The object is deleted before the compiler runs, and an `Error` line
+fails the build instead of earning a note.
+
+Still to do, in order: the clipboard (`requestClipboardText` answers `False` today, which
+is honest but not useful); then `gPmDialogs` dialogs one at a time. "MSVC plus the classic
+driver" remains its own unmeasured question.
 
 ## Open questions
 

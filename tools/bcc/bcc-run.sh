@@ -92,6 +92,10 @@ noise() { grep -v 'Read access denied for device' ; }
 compile_one() {
     local dir name
     dir=$(dirname "$1"); name=$(basename "$1")
+    # As in gui-build: an object left by an earlier run makes "the object exists"
+    # a statement about the past.  Delete it so the check below means this
+    # compile produced it.
+    rm -f "$OUT/$2"
     ( cd "$dir" && wine "$BCC32" $FLAGS "-o$(wpath "$OUT/$2")" "$name" > "$OUT/cur.log" 2>&1 )
     local rc=$?
     # The positive check is the object.  A compiler that was never found -- wrong
@@ -231,17 +235,23 @@ case "${1:-}" in
         if [ -f "$GUO/$obj" ] && [ -z "$(find "$f" -newer "$GUO/$obj")" ]; then
             ok=$((ok+1))
         else
+            # The object is deleted before the compiler runs.  A failed compile
+            # leaves whatever was there before, and the check below asks whether
+            # the object exists -- so without this line a build can "succeed" by
+            # linking yesterday's code.  Measured: one Error in the driver, a
+            # note two lines up, a clean link, and a window still printing the
+            # message from the version that had not compiled.
+            rm -f "$GUO/$obj"
             ( cd "$(dirname "$f")" && wine "$BCC32" -c $GCOPTS \
                   "-o$(wpath "$GUO/$obj")" "$(basename "$f")" > "$GUO/log_$obj" 2>&1 )
             rc=$?
             noise < "$GUO/log_$obj" > "$GUO/log2_$obj.txt"
             errs=$(grep -cE '^ ?(Error|Fatal) ' "$GUO/log2_$obj.txt")
-            if [ ! -f "$GUO/$obj" ]; then
+            if [ ! -f "$GUO/$obj" ] || [ "$errs" != 0 ]; then
                 echo "FAILED to compile $f (rc $rc, $errs messages):"
                 head -12 "$GUO/log2_$obj.txt"
                 exit 1
             fi
-            [ "$errs" != 0 ] && echo "note: $f compiled with $errs message(s)"
             ok=$((ok+1))
         fi
         n=$((n+1))

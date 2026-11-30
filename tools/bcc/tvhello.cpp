@@ -133,6 +133,8 @@ static void runApp()
     const unsigned long kIdleMsToGiveUp = 120000;
     int taken = 0;
     unsigned long idleSince = GetTickCount();
+    int shownCols = (int) THardwareInfo::getScreenCols();
+    int shownRows = (int) THardwareInfo::getScreenRows();
 
     /* A third of the point of this application is to be deaf on purpose.  The
      * driver injects Alt-X when the window closes and gives the application
@@ -140,11 +142,64 @@ static void runApp()
      * be measured against something that ignores the injected key. */
     const Boolean ignoreQuit = getenv( "ATUI_IGNORE_QUIT" ) != 0;
 
+    /* ATUI_RESIZE_TO=WxH asks for a window of that size at a fixed moment, and a
+     * smaller one a little later.  A resize is otherwise unmeasurable except by
+     * somebody dragging a title bar, and a path that can only be reached by hand
+     * is a path that quietly stops working.  It is done from here, the
+     * application's thread, with the ordinary Win32 call, because that is what
+     * the window manager would do: the window procedure receives WM_SIZE like any
+     * other, and the driver's resize path is not written for a special case. */
+    int resizeW = 0, resizeH = 0;
+    const char *want = getenv( "ATUI_RESIZE_TO" );
+
+    if( want != 0 && sscanf( want, "%dx%d", &resizeW, &resizeH ) != 2 )
+        resizeW = resizeH = 0;
+    /* The grow lands about 200 ms in and the shrink about three seconds later:
+     * far enough apart that a screenshot can catch the window in each size, which
+     * is the only way to see whether what came back after the resize is the
+     * application or the debris of the screen it had before. */
+    int growPoll = 10, shrinkPoll = 150;
+    const char *shrinkAt = getenv( "ATUI_RESIZE_SHRINK_AT" );
+
+    if( shrinkAt != 0 )
+        shrinkPoll = atoi( shrinkAt );  // a huge value holds the grown state for
+                                        // a photograph: a screenshot across a
+                                        // network is slower than three seconds
+
     for( int poll = 0; taken < 12; ++poll )
         {
+        if( poll == growPoll || poll == shrinkPoll )
+            {
+            const int w = poll == growPoll ? resizeW : resizeW / 2;
+            const int h = poll == growPoll ? resizeH : resizeH / 2;
+            HWND wnd = FindWindow( "atui", "atui" );
+
+            if( w > 0 && wnd != 0 )
+                {
+                say( "MoveWindow to %dx%d: %d\n", w, h,
+                     (int) MoveWindow( wnd, 40, 30, w, h, TRUE ) );
+                }
+            }
         if( poll % 500 == 499 )
             say( "alive: %d poll(s), %d event(s), %lu s idle\n", poll + 1, taken,
                  (unsigned long) (GetTickCount() - idleSince) / 1000 );
+
+        /* A resize is not an event this program has to wait for: the driver
+         * retells tvision from inside its own window procedure, so the way to see
+         * it from an application is to ask what the screen is now and compare.
+         * The desktop's size is the number that matters -- it is what the
+         * application's layout is built against -- so a resize that changed the
+         * driver but not the desktop would show up here as one line and no
+         * second. */
+        const int cols = (int) THardwareInfo::getScreenCols();
+        const int rows = (int) THardwareInfo::getScreenRows();
+        if( cols != shownCols || rows != shownRows )
+            {
+            say( "grid now %dx%d, desktop %dx%d\n", cols, rows,
+                 TProgram::deskTop->size.x, TProgram::deskTop->size.y );
+            shownCols = cols;
+            shownRows = rows;
+            }
         TEvent event;
 
         app.getEvent( event );
