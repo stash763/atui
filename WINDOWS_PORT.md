@@ -774,8 +774,8 @@ mouse move, press and release arrive with cell coordinates and `mbLeftButton`; w
 application finished the driver's destructor wrote its last line, so the shutdown path
 works on a target that is not emulating anything.
 
-The first three bugs, all mine, all found by running it rather than reading it (a fourth
-came later, under "Then the target again"):
+Three bugs surfaced first, all mine, all found by running it rather than reading it, and
+a fourth came with the exit paths further down:
 
 * `ensureShadow()` sized the shadow from the dimensions the shadow *had* rather than the
   ones the grid has, so the first allocation was `new uchar[0]` and the `memset` after it
@@ -798,10 +798,10 @@ Then the target again, with the fix, transferred over ssh and hashed against the
 is the one where a harness can be made deaf on purpose). The driver asks for a 640x375
 client for an 80x25 grid and gets exactly that, in a 656x414 window: `AdjustWindowRect` is
 right against a themed Windows 10 frame, whose non-client part is 16x39. Typing `Hello9`
-again gives `48 65 6C 6C 6F 39`
-with `0x0200` on the capitals, and the driver's own line for the last of them reads `vk=231
-scan=00 ch=39`: the virtual key of an injected keystroke is meaningless (0xE7) and the
-character still arrives, which is what the `WM_CHAR` channel is for. Dragging the window
+again gives `48 65 6C 6C 6F 39` with `0x0200` on the capitals, and the driver's own line
+for the last of them reads `vk=231 scan=00 ch=39`: the virtual key of an injected
+keystroke is meaningless (0xE7) and the character still arrives, which is what the
+`WM_CHAR` channel is for. Dragging the window
 to 900x600 logs `size 884x561 would hold 110x37; drawing 80x25 until a resize reaches
 tvision`, and the strip of client area the grid no longer covers is the console's colour 0
 rather than whatever the window manager had there.
