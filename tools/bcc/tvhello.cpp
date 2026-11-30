@@ -50,6 +50,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>      // memcpy, strlen: the clipboard strings are this program's
 #include <stdlib.h>      // getenv, for ATUI_IGNORE_QUIT
 
 static FILE *logf = 0;
@@ -89,6 +90,21 @@ public:
 
 };
 
+/* Where the driver's clipboard callback puts its text, and how much of it.  The
+ * accept function of requestClipboardText is called with a view that only lives
+ * for the call, so anything that outlives it has to be copied here. */
+static char gotText[ 256 ];
+static int  gotLen;
+
+static void noteClipboard( TStringView text )
+{
+    gotLen = (int) text.size();
+    if( gotLen > (int) sizeof( gotText ) - 1 )
+        gotLen = (int) sizeof( gotText ) - 1;
+    memcpy( gotText, text.data(), gotLen );
+    gotText[ gotLen ] = '\0';
+}
+
 static void runApp()
 {
     TvHello app;
@@ -114,6 +130,34 @@ static void runApp()
     TProgram::deskTop->insert( dialog );
     TProgram::deskTop->draw();
     say( "drawn: the desktop and one dialog; now taking events\n" );
+
+    /* The clipboard, when asked for.  Two environment variables, because the two
+     * directions need different things to be believed.  Reading is only evidence
+     * if the text was put there by somebody else -- so the test seeds the host
+     * clipboard from outside this process and this program reports what it finds.
+     * Writing is only evidence if somebody else can read it back -- so this
+     * program writes, leaves the window up, and the text is fetched afterwards
+     * from another process.
+     *
+     * Both go through THardwareInfo rather than the Win32 calls directly, because
+     * that is the seam the application uses: an answer of False here is the
+     * driver saying it cannot, which is the thing that used to be permanently
+     * true of this front. */
+    const char *clipWrite = getenv( "ATUI_CLIP_WRITE" );
+    const char *clipRead = getenv( "ATUI_CLIP_READ" );
+
+    if( clipWrite != 0 )
+        say( "clipboard: write answered %d for [%s]\n",
+             (int) THardwareInfo::setClipboardText( TStringView( clipWrite,
+                                                                 strlen( clipWrite ) ) ),
+             clipWrite );
+    if( clipRead != 0 )
+        {
+        gotLen = 0;
+        Boolean got = THardwareInfo::requestClipboardText( &noteClipboard );
+        say( "clipboard: read answered %d, %d byte(s) [%.*s]\n", (int) got, gotLen,
+             gotLen, gotText );
+        }
 
     /* Twelve real events, because a run that only proves the first key arrives
      * proves the first key arrives.  TProgram::getEvent is a poll: it waits
