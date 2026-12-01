@@ -53,6 +53,25 @@
 #include <string.h>      // memcpy, strlen: the clipboard strings are this program's
 #include <stdlib.h>      // getenv, for ATUI_IGNORE_QUIT
 
+#include "tui/pmdialogs.h"
+
+/* The application's half of the native-dialog seam.  pmdialogs.h explains why it
+ * is a pointer the application defines and a driver installs: the tvision link
+ * must not grow an undefined symbol for a front it does not have.  A program that
+ * uses a driver with dialogs in it therefore has to provide the pointer and the
+ * few facts the dialogs show -- which is the same obligation atui takes in
+ * src/tui/app.cpp, and the reason this harness is a real caller rather than a
+ * stub that never asks. */
+const PmDialogs *gPmDialogs = 0;
+
+extern "C" const char *pmAboutText( void )
+{
+    return "tvhello on a Windows window.\n"
+           "\n"
+           "This text came from the application through pmAboutText(); the box\n"
+           "around it is the driver's, and the OK button is the window manager's.";
+}
+
 static FILE *logf = 0;
 
 static void say( const char *fmt, ... )
@@ -103,6 +122,85 @@ static void noteClipboard( TStringView text )
         gotLen = (int) sizeof( gotText ) - 1;
     memcpy( gotText, text.data(), gotLen );
     gotText[ gotLen ] = '\0';
+}
+
+/* ATUI_DISMISS_MS=N closes a native dialog N milliseconds after it opened, from a
+ * helper thread that finds the dialog by its title bar and posts it WM_CLOSE --
+ * the same message the close box posts.  A modal dialog needs somebody to dismiss
+ * it and there is nobody here: without this, a run that opens one never ends and
+ * so proves nothing about what happened after it.
+ *
+ * It also keeps a diary, because a dialog that closes on its own is the failure
+ * worth catching: the thread writes every change of "is the title bar there" into
+ * dismiss.log with the time, so a box that vanished early has a timestamp next to
+ * the driver's lines rather than being a rumour.  A separate file, because a
+ * second thread writing to the application's log through the same FILE* is a race
+ * dressed up as a diagnostic.
+ *
+ * A thread rather than a SetTimer, though a timer is the smaller mechanism: a
+ * timer belongs to the message loop that would have to dispatch it, and MessageBox
+ * runs a loop belonging to the system, whose interest in another window's timers
+ * is not something this file should assume.  And CreateThread rather than
+ * _beginthreadex, because this image is built against the single-threaded runtime
+ * and only the kernel call is honest about what it is. */
+static FILE *watchLog = 0;
+
+static void watchNote( const char *what, int elapsed )
+{
+    if( watchLog == 0 )
+        watchLog = fopen( "dismiss.log", "w" );
+    if( watchLog != 0 )
+        {
+        fprintf( watchLog, "%6d ms: %s\n", elapsed, what );
+        fflush( watchLog );
+        }
+}
+
+static DWORD WINAPI dismissThread( void *argp )
+{
+    const int ms = (int) (long) argp;     // the delay is the whole argument:
+                                          // passing it by value means the helper
+                                          // allocates nothing, and a second
+                                          // thread on a single-threaded CRT heap
+                                          // allocates nothing if it can help it
+    int seen = 0, posted = 0;
+
+    for( int elapsed = 0; elapsed < ms + 2000; elapsed += 50 )
+        {
+        Sleep( 50 );
+        HWND dlg = FindWindow( 0, "atui - About" );
+
+        if( dlg != 0 && !seen )
+            {
+            seen = 1;
+            watchNote( "dialog present", elapsed );
+            }
+        else if( dlg == 0 && seen )
+            {
+            watchNote( posted ? "dialog gone after our close"
+                              : "dialog gone by itself", elapsed );
+            break;
+            }
+        if( dlg != 0 && !posted && elapsed >= ms )
+            {
+            watchNote( "posting WM_CLOSE", elapsed );
+            PostMessage( dlg, WM_CLOSE, 0, 0 );
+            posted = 1;
+            }
+        }
+    return 0;
+}
+
+static void dismissDialogLater( int ms )
+{
+    DWORD id;
+    HANDLE h = CreateThread( 0, 0, dismissThread, (void *) (long) ms, 0, &id );
+
+    if( h == 0 )
+        say( "dismiss: CreateThread failed, error %lu\n",
+             (unsigned long) GetLastError() );
+    else
+        CloseHandle( h );   // detached: it either posts the close or dies trying
 }
 
 static void runApp()
@@ -157,6 +255,27 @@ static void runApp()
         Boolean got = THardwareInfo::requestClipboardText( &noteClipboard );
         say( "clipboard: read answered %d, %d byte(s) [%.*s]\n", (int) got, gotLen,
              gotLen, gotText );
+        }
+
+    /* ATUI_ABOUT asks for the native About box and reports what the kit said.
+     * The answer is the interesting part: 1 means a native dialog was shown and
+     * the tvision path would be skipped, 0 means the kit has nothing for it --
+     * which is what every front without this file answers.  It blocks, like any
+     * modal dialog, so the event log above it is what had happened before the
+     * box appeared and the lines below are what happens after it is dismissed. */
+    if( getenv( "ATUI_ABOUT" ) != 0 )
+        {
+        say( "kit: gPmDialogs=%s, about=%s\n", gPmDialogs != 0 ? "installed" : "null",
+             gPmDialogs != 0 && gPmDialogs->about != 0 ? "yes" : "no" );
+        if( gPmDialogs != 0 && gPmDialogs->about != 0 )
+            {
+            const char *dismiss = getenv( "ATUI_DISMISS_MS" );
+            dismissDialogLater( dismiss != 0 ? atoi( dismiss ) : 3000 );
+            unsigned long before = GetTickCount();
+            int answered = gPmDialogs->about();
+            say( "kit: about() answered %d after %lu ms\n", answered,
+                 (unsigned long) (GetTickCount() - before) );
+            }
         }
 
     /* Twelve real events, because a run that only proves the first key arrives
