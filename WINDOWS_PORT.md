@@ -853,9 +853,39 @@ meeting from the other side: a measurement that is not false but simply not abou
 thing being measured. The object is deleted before the compiler runs, and an `Error` line
 fails the build instead of earning a note.
 
-Still to do, in order: the clipboard (`requestClipboardText` answers `False` today, which
-is honest but not useful); then `gPmDialogs` dialogs one at a time. "MSVC plus the classic
-driver" remains its own unmeasured question.
+The clipboard was next and it turned out to be the smallest step so far, which is worth
+saying plainly: `CF_OEMTEXT` through `OpenClipboard`/`EmptyClipboard`/`SetClipboardData`,
+the console front's five calls, and both directions work. The one deliberate difference
+from `hardwrvr.cpp` is that it reaches those through pointers resolved at run time and
+this front calls them directly -- that driver has to survive console configurations where
+an export may be missing, while a windowed image has already bound itself to USER32 to
+have a window at all, and these five are older than that library's name. What was copied
+is the discipline: `GMEM_MOVEABLE`, ownership passes to the system at `SetClipboardData`
+so the local handle is set to zero there rather than freed twice, the block read back is
+locked only for the duration of the accept callback, and `CloseClipboard` on every path
+out.
+
+Measured with the two processes that have to agree, on both hosts. Reading: an outside
+process put text on the clipboard, the target's driver read it as
+`clipboard: read answered 1, 22 byte(s) [seeded-from-outside-42]` -- the byte count of the
+seed, not of something cached. Writing: `written-by-atui-on-win98-target` was written and
+read back by a process that knows nothing about tvision, and the format enumeration on the
+target answers `OemText: True` *and* `UnicodeText: True`/`Text: True`, because the system
+generates those from an `CF_OEMTEXT` owner automatically -- so modern applications paste
+what this front stores even though only the OEM format was offered. Wine agrees in both
+directions with the same binary (`xclip` seeds, `xclip` reads back).
+
+One thing that follows and is not fixed here: the clipboard is owned by the process while
+it holds it, so after the application exits the text is gone from the outside reader.
+That is normal Win32 behaviour and the same as the console front's, and whether a
+windowed front should keep ownership alive (`EmptyClipboard` with `SetClipboardData` and
+then a delay-render, or leaving the data after `CloseClipboard`) is an application
+question, not a driver one. A Win16 front will not inherit this shape either: a 3.1
+clipboard has no `CF_OEMTEXT`, so the format question gets asked again there rather than
+recompiled.
+
+Still to do, in order: `gPmDialogs` dialogs one at a time -- the kit grows null-initialised,
+one dialog per commit. "MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
