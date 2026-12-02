@@ -893,8 +893,9 @@ application asking the same question of whichever native front it is linked with
 keeps the two honest about each other. The first field is `about`, and it is a
 `MessageBox`: a message box is a dialog and an About is a message, which is how the
 application's own comment describes it and how `pmdlg.cpp` implements it with
-`WinMessageBox`. That is the reason rather than a preference -- there is no resource
-compiler in this build yet, and the dialogs with lists and fields need a template.
+`WinMessageBox`. That was the reason rather than a preference -- at the time this was written
+this build had no resource compiler in it, and the dialogs with lists and fields need a
+template; the entry below, from the same day, measures one.
 
 Measured on the Windows 10 target with image `dd234906…` and on Wine with the same code:
 the box opens owned by the frame, stays there for two minutes with nobody in front of it,
@@ -925,10 +926,37 @@ the new file in the tree proves `winui/*.cpp` stays out of every target, and the
 build directories plus the selftest pass; the OS/2 Watcom build, whose input set none of
 this touches, is green (rc 0, build id `875f`).
 
-Still to do, in order: the dialogs that need controls need a template -- `brcc32.exe` is in
-the toolchain and whether `ilink32` takes its `.res` is the next measurement -- then
-`theme`, `switchModel`, `settings`, `prompts`, `providers`, `undo` and `sessions`, one per
-commit. "MSVC plus the classic driver" remains its own unmeasured question.
+The claim in the two paragraphs above -- that this build had no resource compiler -- lasted
+about an hour, and the toolchain question is now measured rather than assumed. `brcc32`
+runs, and it takes the Microsoft RC dialect with named constants from `<windows.h>`, which
+is the opposite of the box's RC/2 and means the two fronts' templates are deliberately
+*spelled* differently rather than gratuitously. The template reaches an image through
+`tlink32`'s sixth group (objects, exe, dll, libs, stats, resources), which is how Borland's
+own `EXAMPLES/DLLMIX/makebc.mak` spells it.
+
+Three traps in getting there, each with a symptom that did not point at the cause. `brcc32`
+wants a bare output name: `-foZ:\dir\out.res` produced `tmpdirout.res` in the working
+directory with the separators eaten. `bcc32` does not want a `.res` on its command line at
+all -- that goes to the compiler, which says `Illegal character '' (0x0)` twenty-six times --
+and passing it after `-L` is worse than failing, because the image links and runs and
+`FindResource` answers 1812, `ERROR_RESOURCE_DATA_NOT_FOUND`: a clean link containing
+nothing. And the name list has to arrive as a raw command tail; under wine any argument
+containing spaces is quoted and `tlink32` reads the whole quoted string as one file name,
+so the link goes through a `.bat` run by `cmd` -- which is also how a make on an era box
+would hand it over. `cw32.lib` must be named explicitly or the startup object's own
+`__startup` and `__ExceptInit` come out unresolved.
+
+Measured on the Windows 10 target with both a hand-built image (`e65def35…`) and the one
+`tools/bcc/bcc-run.sh res-probe` produces (`3b604996…`), which agree line for line:
+`FindResource: found`, `190 bytes, dialog template 220x140 units`, a listbox found by its
+identifier and populated with two items read back as `second item`, and
+`DialogBoxParam returned 1 (IDOK is 1)`. The About box stays a `MessageBox`: that is what
+a message is, and this measurement is about the dialogs that are not.
+
+Still to do, in order: `switchModel` -- a listbox and OK/Cancel, the probe's shape with the
+application's provider list in it -- then `theme`, `settings`, `prompts`, `providers`,
+`undo` and `sessions`, one per commit. "MSVC plus the classic driver" remains its own
+unmeasured question.
 
 ## Open questions
 
