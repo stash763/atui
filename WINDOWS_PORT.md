@@ -953,10 +953,69 @@ identifier and populated with two items read back as `second item`, and
 `DialogBoxParam returned 1 (IDOK is 1)`. The About box stays a `MessageBox`: that is what
 a message is, and this measurement is about the dialogs that are not.
 
-Still to do, in order: `switchModel` -- a listbox and OK/Cancel, the probe's shape with the
-application's provider list in it -- then `theme`, `settings`, `prompts`, `providers`,
-`undo` and `sessions`, one per commit. "MSVC plus the classic driver" remains its own
-unmeasured question.
+`switchModel` is the kit's second field and the first dialog this front builds from a
+template: the application's provider list, the active one marked, OK and Cancel.
+`dialogs.rc` is the Microsoft RC dialect with named constants; `dlgres.h` holds the numbers
+the controls are known by, shared by template and code because a disagreement between them is
+not a compile error -- the dialog is built from the template's number, the code asks for its
+own, and the answer is a null window handle at run time. `gui-build` compiles the `.rc` and
+links it in `tlink32`'s resource group, and fails the build if the dialog's caption is not a
+UTF-16 string in the resulting image, because a linker that says nothing is not evidence.
+
+The application's half is the same four functions the PM front calls -- `pmModelCount`,
+`pmModelLabel`, `pmModelActive`, `pmModelChosen` -- so the list, the mark on it and the switch
+itself stay application knowledge. One behaviour is PM's rather than this front's own: with no
+models at all the kit declines and answers 0, since an empty box would be an argument between
+two native fronts about a state the application can reach (a config with no providers).
+
+Measured on the Windows 10 target with images `7cbf34a0…`, `3f254e32…` and `0aaa51d4…`, the
+last two differing in comments only from `977551a6…`, which is what the gates build:
+
+- a real click on a row and a real click on OK: driver `accepted row 3`, application
+  `model: chosen 3 [some-other-provider-with-a-longer-name], was 1`;
+- a real double click on a row: `accepted row 0` through `LBN_DBLCLK`, and the application
+  switched to `atui-primary`;
+- a real click on Cancel, the close box, and the Escape key: `answer 2` each, with no change;
+- ninety seconds with nobody in front of it: still open; closed afterwards, application
+  resumed;
+- the frame could not be resized by clicking while the dialog was up. `IsWindowEnabled`
+  answered False for the frame, and a real click on its Minimize button did nothing -- a
+  modal dialog disables its owner, so the frame-resize test the About box entry describes had
+  to be driven programmatically there as well as here;
+- driven programmatically, it moved twice under the open dialog: `80x25 -> 135x38 -> 60x17`,
+  a repaint at each step, dialog open throughout (381 s), and Cancel then closed it with the
+  application resuming normally;
+- the dialog did not follow its owner: after the frame shrank, the box hung over the frame's
+  bottom edge. A system dialog is positioned once, at creation. Nothing here needs a
+  follow-motion hook, and nothing would notice if a later dialog wanted one.
+
+Wine runs the same image with the helper posting the messages the controls post when clicked,
+which is what makes the accept path testable on a machine with no remote driver pointed at it:
+refuse; accept keeping the active row; accept row 3; accept row 0; OK with nothing selected
+(stays open, `accepted with nothing selected`, no `closed` line); and no models at all
+(`declined, no models`, answer 0, no dialog at all). The helper's `none` action -- record but
+never act -- exists because the first target run lost its measurement to a race with the
+helper closing the box at 90 seconds. A test with two actors and no referee is not a test;
+every accept and refuse on the target is now a click.
+
+One measured fact changes how the rest of these dialogs should be written. Text enters a
+control through an A call, and A calls read bytes with the ANSI page rather than the OEM page:
+on the target, `GetACP` 1252 and `GetOEMCP` 437, a row fed to `LB_ADDSTRING` containing byte
+`0x80` came back through the accessibility interface as `U+20AC` -- the euro sign CP1252 makes
+of that byte, not the `e-acute` CP437 makes of it. The driver's own painting is immune because
+it converts CP437 to UTF-16 itself and calls `ExtTextOutW`. A dialog meant to show what the
+grid shows has to make the same conversion and use the W entry points, which means this
+front's `MessageBoxA` and `LB_ADDSTRING` are already a little wrong for text above 0x7f.
+Provider names and prompts come from a file the user writes, so it is not hypothetical, and it
+is better fixed before more dialogs are written in the A dialect.
+
+Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest; a
+fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
+rc 0, build id `0f65`.
+
+Still to do, in order: dialog text through the W calls with the driver's CP437 conversion;
+then `theme`, `settings`, `prompts`, `providers`, `undo` and `sessions`, one per commit.
+"MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
