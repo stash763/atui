@@ -1,0 +1,29 @@
+/* probe_res.rc -- the dialog template the port's toolchain question is asked with.
+
+   The spelling matters as much as the result.  This is the Microsoft RC dialect,
+   with the constants by name from <windows.h>, which is what BC5's brcc32 was
+   measured to accept -- the deliberate contrast with tools/os2/atuipm.rc, which
+   is written headerless with bare numbers because the box's RC/2 was only ever
+   shown accepting that.  Numbers are still in here for the control identifiers,
+   because a control id has to be the same number in the .rc and in the C++ and a
+   shared header across two compilers is a bigger question than this one.
+
+   A dialog template is in dialog units, not pixels: they scale with the font
+   named in FONT, which is why a template can be right on one machine's DPI and
+   wrong on another's, and why the probe reports the template's own units rather
+   than trusting a screenshot. */
+
+#include <windows.h>
+
+#define DLG_PROBE   1400
+#define IDC_LIST    1401
+
+DLG_PROBE DIALOG DISCARDABLE 0, 0, 220, 140
+STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+CAPTION "atui resource probe"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LISTBOX     IDC_LIST, 7, 7, 206, 100, LBS_NOTIFY | WS_BORDER | WS_VSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 40, 115, 60, 16
+    PUSHBUTTON  "Cancel", IDCANCEL, 120, 115, 60, 16
+END

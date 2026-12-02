@@ -5,6 +5,7 @@
 #   tools/bcc/bcc-run.sh sweep                            # everything, table + message counts
 #   tools/bcc/bcc-run.sh probe t_stdmap.cpp               # one file, compiler+linker, run it
 #   tools/bcc/bcc-run.sh gui-probe [tools/bcc/probe_winui.cpp]  # a Win32 GUI image: -tW, run, show its log
+#   tools/bcc/bcc-run.sh res-probe [probe_res]        # .rc -> .res -> image -> live dialog
 #   tools/bcc/bcc-run.sh gui-build [tools/bcc/tvhello.cpp]      # the classic layer + an app as a windowed image, run it
 #
 # Why wine rather than the Windows box: bcc32 through the remote shell costs
@@ -163,6 +164,86 @@ case "${1:-}" in
     echo "--- $base.log:"
     if [ -f "$OUT/$base.log" ]; then
         tr -d '\r' < "$OUT/$base.log"
+    else
+        echo "(the probe wrote nothing -- it did not reach WinMain)"
+    fi
+    ;;
+  res-probe)
+    # A dialog template's whole route: .rc -> .res -> image -> live dialog.
+    #
+    # Four things had to be found out, and all four are things this script got
+    # wrong before it got right, which is why they are written here:
+    #
+    #   brcc32 runs under wine and accepts the Microsoft RC dialect with named
+    #   constants (`#include <windows.h>`, DS_MODALFRAME | WS_POPUP ...) -- unlike
+    #   the box's RC/2, which was only ever shown bare numbers.  Its -fo must be a
+    #   name, not a path: given `-foZ:\dir\out.res` it wrote a file called
+    #   `tmpdirout.res` in the working directory, the separators eaten.
+    #
+    #   bcc32 does not want the .res.  On the command line it goes to the
+    #   *compiler* ("Illegal character '' (0x0)", twenty-six of them), and after
+    #   `-L` it reaches the linker in a place where the resource is quietly dropped:
+    #   the image linked, ran, and FindResource answered 1812
+    #   (ERROR_RESOURCE_DATA_NOT_FOUND).  A clean link that contains nothing is a
+    #   result worth remembering next to the rule this port already has about
+    #   objects from the last build.
+    #
+    #   The resource belongs in tlink32's sixth group -- objects, exe, dll, libs,
+    #   stats, resources -- which is how Borland's own EXAMPLES/DLLMIX/makebc.mak
+    #   spells it: `tlink32 -c -Tpe -aa c0w32.obj app.obj, app.exe, , $(LIBS), ,
+    #   app.res`.
+    #
+    #   ...and that name list has to reach tlink32 as a raw command tail.  Under
+    #   wine, an argv element containing spaces is passed quoted, and tlink32 then
+    #   takes the whole quoted string for one file name -- measured with six
+    #   spellings.  A .bat run by cmd gives it the tail it expects, which is also
+    #   exactly how a make on the era box would hand it over.
+    shift
+    base=${1:-probe_res}
+    GUO=${BCC_GUI_OUT:-$OUT/guio}
+    mkdir -p "$GUO"
+    BRCC32=${BRCC32:-'C:\BC5\BIN\brcc32.exe'}
+    TLINK32=${TLINK32:-'C:\BC5\BIN\tlink32.exe'}
+    BCC_LIB_WIN=${BCC_LIB_WIN:-'C:\BC5\LIB'}
+    rm -f "$GUO/$base.res" "$GUO/$base.exe" "$GUO/probe_res.log"
+
+    ( cd "$GUO" && wine "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
+          -fo"$base.res" "$(wpath "$ROOT/tools/bcc/$base.rc")" > "rc_$base.log" 2>&1 )
+    [ -f "$GUO/$base.res" ] || { echo "res-probe: brcc32 produced no .res:"; tr -d '\r' < "$GUO/rc_$base.log" | tail -8; exit 1; }
+    echo "brcc32: $base.res ($(wc -c < "$GUO/$base.res") bytes)"
+
+    # The object, in the same directory as everything else this mode touches, and
+    # deleted first for the reason gui-build states: an object from a previous run
+    # makes "the object exists" a statement about the past.
+    rm -f "$GUO/$base.obj"
+    ( cd "$ROOT/tools/bcc" && wine "$BCC32" -c -3 -Od -w- $INC \
+          "-o$(wpath "$GUO/$base.obj")" "$base.cpp" > "$GUO/cc_$base.log" 2>&1 )
+    if [ ! -f "$GUO/$base.obj" ]; then
+        echo "res-probe: no object; compiler said:"
+        tr -d '\r' < "$GUO/cc_$base.log" | tail -8
+        exit 1
+    fi
+
+    # One file, one link, in the makefile's spelling.  The RTL has to be the one
+    # -tW would have picked (cw32.lib, single threaded) or the startup object's
+    # own references -- __startup, __ExceptInit -- come out unresolved.
+    printf '@echo off\r\n"%s" -c -Tpe -aa -L%s %s\\c0w32.obj %s.obj, %s.exe, , cw32.lib import32.lib, , %s.res\r\n' \
+        "$TLINK32" "$BCC_LIB_WIN" "$BCC_LIB_WIN" "$base" "$base" "$base" > "$GUO/link_$base.bat"
+    ( cd "$GUO" && wine cmd /c "link_$base.bat" > "link_$base.log" 2>&1 )
+    noise < "$GUO/link_$base.log"
+    [ -f "$GUO/$base.exe" ] || { echo "res-probe: no image; linker said:"; tr -d '\r' < "$GUO/link_$base.log" | head -12; exit 1; }
+    # The positive check that the resource is in there, before running anything:
+    # the dialog's caption is a UTF-16 string in the image.
+    if strings -el "$GUO/$base.exe" 2>/dev/null | grep -qi "resource probe"; then
+        echo "image: $base.exe ($(wc -c < "$GUO/$base.exe") bytes), template string present"
+    else
+        echo "res-probe: linked, but the caption string is not in the image" >&2
+    fi
+
+    ( cd "$GUO" && timeout "${GUI_PROBE_SECONDS:-8}" wine "$base.exe" >/dev/null 2>&1 )
+    echo "--- probe_res.log:"
+    if [ -f "$GUO/probe_res.log" ]; then
+        tr -d '\r' < "$GUO/probe_res.log"
     else
         echo "(the probe wrote nothing -- it did not reach WinMain)"
     fi
