@@ -884,8 +884,51 @@ question, not a driver one. A Win16 front will not inherit this shape either: a 
 clipboard has no `CF_OEMTEXT`, so the format question gets asked again there rather than
 recompiled.
 
-Still to do, in order: `gPmDialogs` dialogs one at a time -- the kit grows null-initialised,
-one dialog per commit. "MSVC plus the classic driver" remains its own unmeasured question.
+The first native dialog went in through the seam `atuipm` had already cut, which is the
+reason it was small: `dialogs.cpp` beside the driver installs a kit into the
+application's `gPmDialogs` pointer when the driver's window is born, every field it has
+not implemented stays null, and the application's tvision path runs for those. The kit is
+the PM kit field for field on purpose -- `windowed()` is the runtime switch, and one
+application asking the same question of whichever native front it is linked with is what
+keeps the two honest about each other. The first field is `about`, and it is a
+`MessageBox`: a message box is a dialog and an About is a message, which is how the
+application's own comment describes it and how `pmdlg.cpp` implements it with
+`WinMessageBox`. That is the reason rather than a preference -- there is no resource
+compiler in this build yet, and the dialogs with lists and fields need a template.
+
+Measured on the Windows 10 target with image `dd234906…` and on Wine with the same code:
+the box opens owned by the frame, stays there for two minutes with nobody in front of it,
+and a real click on OK returns `IDOK` with the application resuming its event loop
+afterwards -- mouse events arriving at the same cell coordinates as before the box. The
+hazard the OS/2 front guards with `pmNoteDialog()` (deferring resizes while a dialog count
+is up) was tried rather than assumed: with the box open, the frame was moved twice from
+outside, and each move ran the whole resize path from the driver's own window procedure --
+`resize: grid 80x25 -> 123x40`, then `-> 50x17`, repaint included -- and the application
+came back normally when the box was dismissed. So a message box needs no deferral here.
+
+Getting to that measurement needed a trace, because the first runs appeared to show a
+modal box dismissing itself in 66 ms. The cause was the harness: its dismiss helper
+checked for the dialog before it waited, so it closed the box as soon as it saw it. The
+fix is a diary -- `dismiss.log` says present at 0 ms, posting at N, gone at N+50, and
+"gone by itself" when that was not our doing -- and `winuiTraceFrameMessages()`, which
+logs the frame's messages while a dialog is up, since a box's own messages belong to the
+system's dialog procedure and never come to this file. That trace is what showed the frame
+painting normally underneath a modal loop, which is the fact the paragraph above rests on.
+
+The driver gained two named offers for the dialog unit -- `winuiFrameWindow()`, because a
+dialog needs an owner to sit above the right screen, and `winuiLog()`, which the driver's
+own static `winLog` became, so a dialog's lines and the driver's interleave in one file
+instead of two that have to be read side by side.
+
+Gates for the increment: era sweep 246 of 246 compile clean; a fresh Linux configure with
+the new file in the tree proves `winui/*.cpp` stays out of every target, and the three
+build directories plus the selftest pass; the OS/2 Watcom build, whose input set none of
+this touches, is green (rc 0, build id `875f`).
+
+Still to do, in order: the dialogs that need controls need a template -- `brcc32.exe` is in
+the toolchain and whether `ilink32` takes its `.res` is the next measurement -- then
+`theme`, `switchModel`, `settings`, `prompts`, `providers`, `undo` and `sessions`, one per
+commit. "MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
