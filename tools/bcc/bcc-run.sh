@@ -26,9 +26,18 @@ PREFIX=${BCC_WINEPREFIX:-$HOME/.local/share/wineprefixes/Win32}
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG=${WINEDEBUG:--all}
 BCC32=${BCC32:-'C:\BC5\BIN\bcc32.exe'}
+# The resource compiler and the linker, for the two modes that put a dialog
+# template into an image (res-probe and gui-build).  The linker is named because
+# bcc32 cannot take a .res: see the comment in res-probe.
+BRCC32=${BRCC32:-'C:\BC5\BIN\brcc32.exe'}
+TLINK32=${TLINK32:-'C:\BC5\BIN\tlink32.exe'}
 # Where the installation keeps its headers, in Windows form: what a
 # compat header needs to include the real <fstream.h>.
 BCC_INCLUDE_WIN=${BCC_INCLUDE_WIN:-'C:\BC5\INCLUDE'}
+# ...and its libraries, in the same form: tlink32 is not told where they are by
+# anything else, and cw32.lib has to be named explicitly or the windowed startup
+# object's own references (__startup, __ExceptInit) come out unresolved.
+BCC_LIB_WIN=${BCC_LIB_WIN:-'C:\BC5\LIB'}
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${BCC_OUT:-/tmp/bccobj}
@@ -202,9 +211,6 @@ case "${1:-}" in
     base=${1:-probe_res}
     GUO=${BCC_GUI_OUT:-$OUT/guio}
     mkdir -p "$GUO"
-    BRCC32=${BRCC32:-'C:\BC5\BIN\brcc32.exe'}
-    TLINK32=${TLINK32:-'C:\BC5\BIN\tlink32.exe'}
-    BCC_LIB_WIN=${BCC_LIB_WIN:-'C:\BC5\LIB'}
     rm -f "$GUO/$base.res" "$GUO/$base.exe" "$GUO/probe_res.log"
 
     ( cd "$GUO" && wine "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
@@ -353,16 +359,55 @@ case "${1:-}" in
         exit 1
     fi
 
-    # The app object first: c0w32.obj, which -tW puts at the head, wants WinMain
-    # from it, and an order the linker has to search is an order to not risk.
-    # (Passing it twice is worse than pointless: the link answers "Public symbol
-    # 'WinMain' defined in both module tvhello.cpp and tvhello.cpp".)
+    # The dialog templates.  brcc32 runs from here rather than from the directory
+    # of the .rc, because -fo is relative to the working directory and a build
+    # artifact has no business landing in the tree; the winui directory therefore
+    # goes on the include path, for dlgres.h, which the .rc and dialogs.cpp share
+    # so that a control id cannot disagree with itself.
+    rm -f "$GUO/dialogs.res"
+    ( cd "$GUO" && wine "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
+          -i "$(wpath "$ROOT/tvision/source/winui")" \
+          -fodialogs.res "$(wpath "$ROOT/tvision/source/winui/dialogs.rc")" \
+          > "$GUO/rc.log" 2>&1 )
+    if [ ! -s "$GUO/dialogs.res" ]; then
+        echo "gui-build: brcc32 produced no resource:"
+        tr -d '\r' < "$GUO/rc.log" | tail -10
+        exit 1
+    fi
+    echo "resource: dialogs.res ($(wc -c < "$GUO/dialogs.res") bytes)"
+
+    # The link, by tlink32 with a response file, in the spelling Borland's own
+    # EXAMPLES/DLLMIX/makebc.mak uses (objects, exe, dll, libs, stats, resources).
+    # Two measured reasons not to use bcc32 -tW for this step, which is what this
+    # script did until the resource was needed: bcc32 hands a .res to the compiler
+    # (twenty-six "Illegal character '' (0x0)"), and after -L it is dropped without
+    # a word -- the image links and runs and FindResource answers 1812.  And two
+    # reasons for a response file rather than a command line: 182 object names are
+    # more command line than anybody wants to reason about, and under wine an
+    # argument containing spaces arrives quoted, which tlink32 reads as one file
+    # name.  Inside the response file the whole thing has to be ONE line: options
+    # on one line and the name list on the next makes it answer "Too many EXE file
+    # names", the groups being positional.
     rm -f "$GUO/$base.exe" "$GUO/run/$base.log" "$GUO/run/hardwwin.log"
-    ( cd "$GUO/run" && wine "$BCC32" -tW "-e$(wpath "$GUO/$base.exe")" $GCOPTS \
-          "$appobj" $objs > "$GUO/link.log" 2>&1 ); rc=$?
+    {
+        printf -- '-c -Tpe -aa -L%s %s\\c0w32.obj' "$BCC_LIB_WIN" "$BCC_LIB_WIN"
+        printf ' %s' "$appobj"
+        for obj in $objs; do printf ' %s' "$obj"; done
+        printf ', %s, , cw32.lib import32.lib, , %s\r\n' \
+               "$(wpath "$GUO/$base.exe")" "$(wpath "$GUO/dialogs.res")"
+    } > "$GUO/link_$base.rsp"
+    ( cd "$GUO" && wine "$TLINK32" "@link_$base.rsp" > "$GUO/link.log" 2>&1 ); rc=$?
     noise < "$GUO/link.log"
     [ ! -f "$GUO/$base.exe" ] && { echo "gui-build: no image produced (rc $rc)"; exit 1; }
     echo "linked $GUO/$base.exe ($(wc -c < "$GUO/$base.exe") bytes)"
+    # The resource is in there: the dialog caption is a UTF-16 string in the image,
+    # which is a cheaper and more direct check than trusting the linker's silence.
+    if strings -el "$GUO/$base.exe" 2>/dev/null | grep -q "atui - Switch model"; then
+        echo "image: dialog template resource present"
+    else
+        echo "gui-build: linked, but the template's caption is not in the image" >&2
+        exit 1
+    fi
     echo "sha256: $(sha256sum "$GUO/$base.exe" | cut -d' ' -f1)"
 
     # Run it in a directory of its own: a GUI image's logs land in its working

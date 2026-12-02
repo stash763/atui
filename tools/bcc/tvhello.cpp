@@ -55,23 +55,6 @@
 
 #include "tui/pmdialogs.h"
 
-/* The application's half of the native-dialog seam.  pmdialogs.h explains why it
- * is a pointer the application defines and a driver installs: the tvision link
- * must not grow an undefined symbol for a front it does not have.  A program that
- * uses a driver with dialogs in it therefore has to provide the pointer and the
- * few facts the dialogs show -- which is the same obligation atui takes in
- * src/tui/app.cpp, and the reason this harness is a real caller rather than a
- * stub that never asks. */
-const PmDialogs *gPmDialogs = 0;
-
-extern "C" const char *pmAboutText( void )
-{
-    return "tvhello on a Windows window.\n"
-           "\n"
-           "This text came from the application through pmAboutText(); the box\n"
-           "around it is the driver's, and the OK button is the window manager's.";
-}
-
 static FILE *logf = 0;
 
 static void say( const char *fmt, ... )
@@ -89,6 +72,95 @@ static void say( const char *fmt, ... )
     va_end( ap );
     fflush( logf );
 }
+
+/* The application's half of the native-dialog seam.  pmdialogs.h explains why it
+ * is a pointer the application defines and a driver installs: the tvision link
+ * must not grow an undefined symbol for a front it does not have.  A program that
+ * uses a driver with dialogs in it therefore has to provide the pointer and the
+ * few facts the dialogs show -- which is the same obligation atui takes in
+ * src/tui/app.cpp, and the reason this harness is a real caller rather than a
+ * stub that never asks. */
+const PmDialogs *gPmDialogs = 0;
+
+extern "C" const char *pmAboutText( void )
+{
+    return "tvhello on a Windows window.\n"
+           "\n"
+           "This text came from the application through pmAboutText(); the box\n"
+           "around it is the driver's, and the OK button is the window manager's.";
+}
+
+/* The model list, which in the real application is the provider store with the
+   active model marked (see buildSwitchModelMenu_ in src/tui/app.cpp).  Here it is
+   four labels and an index, because what is under test is the dialog's trip
+   through the seam: the rows it is given, the row it marks active, and what it
+   hands back when one is chosen.  The long last label is there to make horizontal
+   scroll or truncation visible in a list box rather than hypothetical. */
+static const char *kModels[ 4 ] =
+    {
+    "atui-primary",
+    "atui-fast (256k)",
+    "local-7b",
+    "some-other-provider-with-a-longer-name"
+    };
+static int gActiveModel = 1;
+
+/* A label containing one byte above 0x7f, to be looked at.  Every control on this
+ * front is fed bytes, and the question those bytes pose is which table the system
+ * reads them with: the driver's own painting says CP437 by construction, because it
+ * converts to UTF-16 itself and calls the W functions, but a list box filled through
+ * LB_ADDSTRING is filled through an A function, and A functions work against the
+ * ANSI page.  Measured on the Windows 10 target with GetACP 1252 and GetOEMCP 437:
+ * the row arrived as "accent € row", which is the euro sign CP1252 makes of 0x80,
+ * not the e-acute CP437 makes of it.  So a model name with a high byte would be
+ * written in the user's ANSI page rather than the box's CP437, and the fix for that
+ * is the driver's own conversion plus SendMessageW. */
+static const char kAccentRow[] = "accent \x80 row";
+
+extern "C" {
+
+int pmModelCount( void )
+{
+    /* ATUI_MODEL_EMPTY takes the list away altogether, which is the state in which
+       the kit is supposed to decline rather than show an empty box -- the behaviour
+       the PM front has and a Windows front has to choose deliberately. */
+    if( getenv( "ATUI_MODEL_EMPTY" ) != 0 )
+        return 0;
+    return (int) ( sizeof( kModels ) / sizeof( kModels[ 0 ] ) );
+}
+
+const char *pmModelLabel( int index )
+{
+    if( index < 0 || index >= pmModelCount() )
+        return "";
+    if( index == 1 && getenv( "ATUI_MODEL_ACCENT" ) != 0 )
+        return kAccentRow;
+    return kModels[ index ];
+}
+
+int pmModelActive( void )
+{
+    /* ATUI_MODEL_NONE makes the application answer "nothing is active", which is
+       the state in which the dialog's OK button has nothing to accept -- the one
+       path in the dialog that is otherwise unreachable, since the list starts with
+       a selection whenever the application has one. */
+    if( getenv( "ATUI_MODEL_NONE" ) != 0 )
+        return -1;
+    return gActiveModel;
+}
+
+void pmModelChosen( int index )
+{
+    if( index < 0 || index >= pmModelCount() )
+        {
+        say( "model: refused index %d\n", index );
+        return;
+        }
+    say( "model: chosen %d [%s], was %d\n", index, kModels[ index ], gActiveModel );
+    gActiveModel = index;
+}
+
+} /* extern "C" */
 
 class TvHello : public TApplication
 {
@@ -124,51 +196,82 @@ static void noteClipboard( TStringView text )
     gotText[ gotLen ] = '\0';
 }
 
-/* ATUI_DISMISS_MS=N closes a native dialog N milliseconds after it opened, from a
- * helper thread that finds the dialog by its title bar and posts it WM_CLOSE --
- * the same message the close box posts.  A modal dialog needs somebody to dismiss
- * it and there is nobody here: without this, a run that opens one never ends and
- * so proves nothing about what happened after it.
+/* The dialog helper: after ATUI_DISMISS_MS milliseconds it acts on whatever dialog
+ * the run just opened, and ATUI_DISMISS_ACTION says what that is -- `close` (the
+ * default: the message the close box posts, which every dialog here treats as a
+ * refusal), `ok` (the message the default button posts), or `none`, which leaves
+ * the dialog alone for a click made from outside.  With ATUI_DISMISS_ROW=N it
+ * selects that row before acting, the message a click on a row posts, so a list
+ * dialog's accept path can be walked end to end.
  *
- * It also keeps a diary, because a dialog that closes on its own is the failure
- * worth catching: the thread writes every change of "is the title bar there" into
- * dismiss.log with the time, so a box that vanished early has a timestamp next to
- * the driver's lines rather than being a rumour.  A separate file, because a
- * second thread writing to the application's log through the same FILE* is a race
- * dressed up as a diagnostic.
+ * A modal dialog needs somebody to dismiss it and there is nobody here: without
+ * this, a run that opens one never ends and so proves nothing about what happened
+ * after.  Messages rather than clicks are the mechanism because a message does not
+ * need a mouse, a window position or a display, which makes the same test runnable
+ * on Wine and repeatable on a machine with no remote driver pointed at it.  The
+ * target runs the real clicks, with this helper in watch mode.  Either way it keeps
+ * a diary, because a dialog that closes on its own is the failure worth catching:
+ * every change of state goes into dismiss.log with the time, so a box that vanished
+ * early has a timestamp next to the driver's lines rather than being a rumour.  A
+ * separate file, because a second thread writing to the application's log through
+ * the same FILE* is a race dressed up as a diagnostic.
  *
  * A thread rather than a SetTimer, though a timer is the smaller mechanism: a
- * timer belongs to the message loop that would have to dispatch it, and MessageBox
- * runs a loop belonging to the system, whose interest in another window's timers
- * is not something this file should assume.  And CreateThread rather than
- * _beginthreadex, because this image is built against the single-threaded runtime
- * and only the kernel call is honest about what it is. */
+ * timer belongs to the message loop that would have to dispatch it, and a system
+ * dialog runs a loop of its own, whose interest in another window's timers is not
+ * something this file should assume.  And CreateThread rather than _beginthreadex,
+ * because this image is built against the single-threaded runtime and only the
+ * kernel call is honest about what it is. */
+
+/* What the helper does when its moment comes, and to which dialog.  Posting
+ * messages is what the controls do when they are clicked -- the same WM_COMMAND a
+ * real click puts in the dialog's queue, so the dialog procedure cannot tell the
+ * difference and the test does not need a mouse.  That is what makes the accept
+ * path measurable on a host with no way to move a pointer.
+ *
+ * `close` is the refuse path (the close box, Escape and Cancel all end a dialog
+ * without a choice), `ok` posts the same command the default button posts, and
+ * `watch` says to record and never act: used when the one dismissing the dialog is
+ * a click made from outside the process, as on the target.  Without a watch mode a
+ * measured click has to beat the helper, and a result that depends on which of two
+ * actors was faster is not a measurement; the first real-click run on the target
+ * lost its dialog to exactly that race, ninety seconds in. */
+enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
+
+struct DismissWhat { const char *title; int ms; int row; int action; };
+
+/* How long a watch-only helper stays interested.  Generous on purpose: the thing
+ * it is waiting for is somebody else, and a helper that gave up before the click
+ * would report the dialog as having vanished by itself. */
+static const int kWatchMs = 5 * 60 * 1000;
+
+static DismissWhat watchWhat = { "atui - About", 3000, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
 {
     if( watchLog == 0 )
-        watchLog = fopen( "dismiss.log", "w" );
+        /* Append, with the file removed at startup: a run that shows two dialogs
+         * should have both of them in the diary rather than the second erasing
+         * the first. */
+        watchLog = fopen( "dismiss.log", "a" );
     if( watchLog != 0 )
         {
-        fprintf( watchLog, "%6d ms: %s\n", elapsed, what );
+        fprintf( watchLog, "[%s] %6d ms: %s\n", watchWhat.title, elapsed, what );
         fflush( watchLog );
         }
 }
 
 static DWORD WINAPI dismissThread( void *argp )
 {
-    const int ms = (int) (long) argp;     // the delay is the whole argument:
-                                          // passing it by value means the helper
-                                          // allocates nothing, and a second
-                                          // thread on a single-threaded CRT heap
-                                          // allocates nothing if it can help it
-    int seen = 0, posted = 0;
+    const DismissWhat what = *(DismissWhat *) argp;
+    const int until = what.action == kDismissWatch ? kWatchMs : what.ms + 2000;
+    int seen = 0, done = 0;
 
-    for( int elapsed = 0; elapsed < ms + 2000; elapsed += 50 )
+    for( int elapsed = 0; elapsed < until && !done; elapsed += 50 )
         {
         Sleep( 50 );
-        HWND dlg = FindWindow( 0, "atui - About" );
+        HWND dlg = FindWindow( 0, what.title );
 
         if( dlg != 0 && !seen )
             {
@@ -177,30 +280,95 @@ static DWORD WINAPI dismissThread( void *argp )
             }
         else if( dlg == 0 && seen )
             {
-            watchNote( posted ? "dialog gone after our close"
-                              : "dialog gone by itself", elapsed );
+            watchNote( done ? "dialog gone after our doing"
+                            : "dialog gone by itself", elapsed );
             break;
             }
-        if( dlg != 0 && !posted && elapsed >= ms )
+
+        if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
-            watchNote( "posting WM_CLOSE", elapsed );
-            PostMessage( dlg, WM_CLOSE, 0, 0 );
-            posted = 1;
+            if( what.row >= 0 )
+                {
+                /* The list box is found by its window class rather than by its
+                 * control id: the id belongs to the driver's template, and a test
+                 * harness that reaches in through the window manager should not
+                 * need to know it.  It is also what a user does -- they see a list
+                 * and click a row, they do not know what number it was built with.
+                 * The SendMessage crosses threads, which the system runs in the
+                 * dialog's own thread; it is the message a click on that row posts. */
+                HWND list = FindWindowEx( dlg, 0, "LISTBOX", 0 );
+                if( list != 0 )
+                    {
+                    SendMessage( list, LB_SETCURSEL, (WPARAM) what.row, 0 );
+                    char text[ 40 ];
+                    sprintf( text, "row %d selected", what.row );
+                    watchNote( text, elapsed );
+                    }
+                else
+                    watchNote( "no list box to select in", elapsed );
+                }
+            if( what.action == kDismissOK )
+                {
+                watchNote( "posting WM_COMMAND/IDOK", elapsed );
+                PostMessage( dlg, WM_COMMAND, MAKEWPARAM( IDOK, BN_CLICKED ), 0 );
+                }
+            else
+                {
+                watchNote( "posting WM_CLOSE", elapsed );
+                PostMessage( dlg, WM_CLOSE, 0, 0 );
+                }
+            done = 1;
             }
         }
     return 0;
 }
 
-static void dismissDialogLater( int ms )
+/* One slot, filled before the thread starts: the dialogs this harness opens are
+ * modal and sequential, so no two of these are ever in flight, and a static keeps
+ * the helper off the heap entirely.  That matters more here than it looks: this
+ * image is built against the single-threaded runtime, so two threads allocating
+ * from one CRT heap is exactly the thing the runtime does not protect.  The
+ * allocation would be one small block per dialog; the reason not to take it is
+ * that the free has no honest owner -- the main thread cannot reclaim a block the
+ * helper might still be reading, and the helper cannot free what its caller's
+ * stack frame described. */
+static DismissWhat pendingDismiss;
+
+static void dismissDialogLater( const DismissWhat &what )
 {
+    pendingDismiss = what;
+    watchWhat = what;           // the diary labels what is about to happen
+
     DWORD id;
-    HANDLE h = CreateThread( 0, 0, dismissThread, (void *) (long) ms, 0, &id );
+    HANDLE h = CreateThread( 0, 0, dismissThread, &pendingDismiss, 0, &id );
 
     if( h == 0 )
         say( "dismiss: CreateThread failed, error %lu\n",
              (unsigned long) GetLastError() );
     else
-        CloseHandle( h );   // detached: it either posts the close or dies trying
+        CloseHandle( h );   // detached: it either acts or dies trying
+}
+
+/* The environment says what the helper does: how long to wait, whether to choose a
+ * row first, and whether to accept or refuse.  The window to look for comes from
+ * the caller, as does everything else about the dialog: an environment variable
+ * that could name a title would also be able to point the helper at an unrelated
+ * window in the same process. */
+static DismissWhat dismissFromEnv( const char *title )
+{
+    DismissWhat what;
+    const char *ms = getenv( "ATUI_DISMISS_MS" );
+    const char *action = getenv( "ATUI_DISMISS_ACTION" );
+    const char *row = getenv( "ATUI_DISMISS_ROW" );
+
+    what.title = title;
+    what.ms = ms != 0 ? atoi( ms ) : 3000;
+    what.row = row != 0 ? atoi( row ) : -1;
+    what.action = action == 0                             ? kDismissClose
+                : strcmp( action, "ok" ) == 0             ? kDismissOK
+                : strcmp( action, "none" ) == 0           ? kDismissWatch
+                                                          : kDismissClose;
+    return what;
 }
 
 static void runApp()
@@ -269,12 +437,35 @@ static void runApp()
              gPmDialogs != 0 && gPmDialogs->about != 0 ? "yes" : "no" );
         if( gPmDialogs != 0 && gPmDialogs->about != 0 )
             {
-            const char *dismiss = getenv( "ATUI_DISMISS_MS" );
-            dismissDialogLater( dismiss != 0 ? atoi( dismiss ) : 3000 );
+            dismissDialogLater( dismissFromEnv( "atui - About" ) );
             unsigned long before = GetTickCount();
             int answered = gPmDialogs->about();
             say( "kit: about() answered %d after %lu ms\n", answered,
                  (unsigned long) (GetTickCount() - before) );
+            }
+        }
+
+    /* ATUI_SWITCH asks for the native switch-model dialog.  Same shape as the
+     * About box, different evidence: the rows the dialog shows and the row it
+     * marks active come from the application through pmModelCount, pmModelLabel
+     * and pmModelActive, and what it hands back goes to pmModelChosen -- so a run
+     * that reports the active index before and after has exercised the whole
+     * round trip rather than one direction of it. */
+    if( getenv( "ATUI_SWITCH" ) != 0 )
+        {
+        say( "kit: switchModel=%s, active %d [%s]\n",
+             gPmDialogs != 0 && gPmDialogs->switchModel != 0 ? "yes" : "no",
+             pmModelActive(), pmModelLabel( pmModelActive() ) );
+        for( int i = 0; i < pmModelCount(); ++i )
+            say( "kit: row %d [%s]\n", i, pmModelLabel( i ) );
+        if( gPmDialogs != 0 && gPmDialogs->switchModel != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Switch model" ) );
+            unsigned long before = GetTickCount();
+            int answered = gPmDialogs->switchModel();
+            say( "kit: switchModel() answered %d after %lu ms, active now %d [%s]\n",
+                 answered, (unsigned long) (GetTickCount() - before),
+                 pmModelActive(), pmModelLabel( pmModelActive() ) );
             }
         }
 
@@ -421,6 +612,8 @@ extern "C" int APIENTRY WinMain( HINSTANCE hInst, HINSTANCE hPrev,
 {
     (void) hInst; (void) hPrev; (void) nShow;
 
+    remove( "dismiss.log" );   // the dialog diary is per run: a stale one is worse
+                               // than none, since it looks like this run's evidence
     say( "tvhello: starting, command line [%s]\n", lpCmd != 0 ? lpCmd : "(none)" );
     runApp();
     if( logf != 0 )
