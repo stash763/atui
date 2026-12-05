@@ -195,6 +195,69 @@ void pmThemeApply( int which )
 
 } /* extern "C" */
 
+/* Settings: the form's values, which the real application keeps in its settings
+   store and saves on OK (see pmSettingsApply in src/tui/app.cpp).  The ranges come
+   along too, because the dialog writes them into its hint texts and a test that
+   invented the ranges would not be testing that the hints show what the application
+   actually accepts.
+
+   What makes a settings dialog different from the two before it is that it has text
+   fields, so the application's text travels out of a control as well as into one, and
+   the outbound conversion can meet a character code page 437 has no byte for.  The
+   applied line therefore prints the judging model's bytes as hex: "what the dialog
+   handed back" is the thing under test, and a glyph in the log would leave the
+   question of which byte it was open. */
+static PmSettings gSettings;
+static int gSettingsSeen = 0;
+
+static void settingsDefaults( void )
+{
+    gSettings.wheelLines = 3;    gSettings.wheelMin = 1;    gSettings.wheelMax = 10;
+    gSettings.requestMinutes = 5; gSettings.requestMin = 1; gSettings.requestMax = 60;
+    gSettings.permissionMode = 1;
+    gSettings.agentAvailable = getenv( "ATUI_SETTINGS_NOAGENT" ) == 0;
+    gSettings.judgeSeconds = 30; gSettings.judgeMin = 5;   gSettings.judgeMax = 300;
+    strcpy( gSettings.judgeModel, "judge-model-7b" );
+    gSettings.commandTimeout = 120;
+    gSettings.commandMin = 0;    gSettings.commandMax = 3600;
+    gSettings.promptLines = 5;   gSettings.promptMin = 1;  gSettings.promptMax = 20;
+}
+
+extern "C" {
+
+void pmSettingsSnapshot( PmSettings *out )
+{
+    if( !gSettingsSeen )
+        {
+        gSettingsSeen = 1;
+        settingsDefaults();
+        }
+    *out = gSettings;
+}
+
+void pmSettingsApply( const PmSettings *in )
+{
+    char bytes[ 3 * sizeof( gSettings.judgeModel ) ];
+    int i;
+
+    bytes[ 0 ] = 0;
+    for( i = 0; in->judgeModel[ i ] != '\0'; ++i )
+        {
+        char piece[ 4 ];
+        sprintf( piece, "%s%02X", i ? " " : "", (unsigned char) in->judgeModel[ i ] );
+        strcat( bytes, piece );
+        }
+
+    say( "settings: applied prompt %d, wheel %d, request %d, mode %d, judge %d,"
+         " cmd %ld\n", in->promptLines, in->wheelLines, in->requestMinutes,
+         in->permissionMode, in->judgeSeconds, (long) in->commandTimeout );
+    say( "settings: model bytes: %s\n", bytes );
+
+    gSettings = *in;
+}
+
+} /* extern "C" */
+
 /* The model list, which in the real application is the provider store with the
    active model marked (see buildSwitchModelMenu_ in src/tui/app.cpp).  Here it is
    four labels and an index, because what is under test is the dialog's trip
@@ -335,7 +398,17 @@ static void noteClipboard( TStringView text )
  * a click made from outside the process, as on the target.  Without a watch mode a
  * measured click has to beat the helper, and a result that depends on which of two
  * actors was faster is not a measurement; the first real-click run on the target
- * lost its dialog to exactly that race, ninety seconds in. */
+ * lost its dialog to exactly that race, ninety seconds in.
+ *
+ * Before acting it can also put the dialog into a state worth acting on:
+ * ATUI_DISMISS_ROW selects a list row, ATUI_DISMISS_RADIO clicks a radio button,
+ * ATUI_CLEAR empties an edit control (which is how "the user left this alone" arrives
+ * from a native box), and ATUI_TYPE writes a list of hex code points into the edit
+ * control named by ATUI_TYPE_FIELD.  Hex rather than text because the interesting
+ * characters are the ones no console in this chain can carry -- U+4E2D is what proves
+ * the front's outbound conversion substitutes and says so -- and because a shell is
+ * then not part of what the test depends on.  All of them address controls by class
+ * and style, never by the driver's ids. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
 struct DismissWhat
@@ -345,6 +418,9 @@ struct DismissWhat
     int row;          // list box row to select before acting
     int readRow;      // list box row to read back as code points when it appears
     int radio;        // radio button to click (BM_CLICK) before acting
+    const char *type; // code points to write into an edit control, in hex
+    int typeField;    // which edit control (by order), when type is set
+    int clear;        // edit control to empty (-1 for none): the "left alone" case
     int action;
     };
 
@@ -354,7 +430,7 @@ struct DismissWhat
 static const int kWatchMs = 5 * 60 * 1000;
 
 static DismissWhat watchWhat =
-    { "atui - About", 3000, -1, -1, -1, kDismissClose };
+    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -509,6 +585,123 @@ static void clickRadio( HWND dlg, int which, int elapsed )
     watchNote( text, elapsed );
 }
 
+/* The n-th edit control of a dialog, by window class rather than by control id --
+ * the same reason as the radios: the ids belong to the template and this rig should
+ * not be keeping step with them.  A field's own contents, logged before anything is
+ * written to it, are what identify it: the judging-model field says so by holding the
+ * model name. */
+static HWND nthEdit( HWND dlg, int n )
+{
+    HWND ctl = 0;
+    int seen = 0;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "EDIT", 0 );
+        if( ctl == 0 )
+            return 0;
+        if( seen == n )
+            return ctl;
+        ++seen;
+        }
+}
+
+/* What a control holds, as code points. */
+static void noteControlText( HWND ctl, const char *prefix, int elapsed )
+{
+    WCHAR wide[ 64 ];
+    char piece[ 8 ];
+    char text[ 220 ];
+    int i;
+
+    for( i = 0; i < 64; ++i )
+        wide[ i ] = 0;
+    GetWindowTextW( ctl, wide, 63 );
+
+    strcpy( text, prefix );
+    for( i = 0; i + (int) strlen( text ) + 8 < (int) sizeof( text ) && i < 24
+             && wide[ i ] != 0; ++i )
+        {
+        sprintf( piece, "%s%04X", i ? " " : "= ", (unsigned) wide[ i ] );
+        strcat( text, piece );
+        }
+    if( wide[ i ] != 0 )
+        strcat( text, " ..." );
+    watchNote( text, elapsed );
+}
+
+/* Type into a field from a list of code points in hex -- "4a,75,64" is three
+ * characters and "4E2D" is one the front's code page has no byte for.
+ *
+ * SetWindowTextW rather than keystrokes: what matters is what the control holds when
+ * OK runs, and naming a code point is the only way to ask for one that does not
+ * depend on a keyboard layout, an input method, or a console that can display it.
+ * Hex is how you write a character that no shell in this chain can represent.
+ *
+ * The field's previous contents go into the diary first, so the log says which field
+ * took the text instead of trusting an index a reader has to look up somewhere. */
+static void typeInto( HWND dlg, int field, const char *codePoints, int elapsed )
+{
+    WCHAR wide[ 64 ];
+    char note[ 80 ];
+    HWND ctl = nthEdit( dlg, field );
+    const char *p = codePoints;
+    int n = 0;
+
+    if( ctl == 0 )
+        {
+        watchNote( "type: no such edit control", elapsed );
+        return;
+        }
+
+    sprintf( note, "type: field %d held", field );
+    noteControlText( ctl, note, elapsed );
+
+    for(;;)
+        {
+        unsigned value = 0;
+        int digits = 0;
+
+        while( *p == ' ' || *p == ',' )
+            ++p;
+        while( *p != '\0' && digits < 4
+               && ( ( *p >= '0' && *p <= '9' ) || ( *p >= 'a' && *p <= 'f' )
+                    || ( *p >= 'A' && *p <= 'F' ) ) )
+            {
+            const unsigned digit = ( *p >= '0' && *p <= '9' )
+                                     ? (unsigned) (*p - '0')
+                                     : (unsigned) ((*p | 0x20) - 'a') + 10u;
+            value = value * 16 + digit;
+            ++p;
+            ++digits;
+            }
+        if( digits == 0 || n + 1 >= (int) ( sizeof( wide ) / sizeof( wide[ 0 ] ) ) )
+            break;
+        wide[ n++ ] = (WCHAR) value;
+        }
+    wide[ n ] = 0;
+
+    SetWindowTextW( ctl, wide );
+    sprintf( note, "type: %d code point(s) written to field %d", n, field );
+    watchNote( note, elapsed );
+}
+
+/* Empty a field.  This is how "the user left this alone" arrives from a native box,
+ * and the tvision rule is that an empty numeric field keeps the value it had -- so
+ * the measurement here is of the rule, not of the widget. */
+static void clearField( HWND dlg, int field, int elapsed )
+{
+    HWND ctl = nthEdit( dlg, field );
+
+    if( ctl == 0 )
+        {
+        watchNote( "clear: no such edit control", elapsed );
+        return;
+        }
+    watchNote( "clear: field emptied", elapsed );
+    SetWindowTextW( ctl, L"" );
+}
+
 static DWORD WINAPI dismissThread( void *argp )
 {
     const DismissWhat what = *(DismissWhat *) argp;
@@ -536,6 +729,10 @@ static DWORD WINAPI dismissThread( void *argp )
 
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
+            if( what.clear >= 0 )
+                clearField( dlg, what.clear, elapsed );
+            if( what.type != 0 )
+                typeInto( dlg, what.typeField, what.type, elapsed );
             if( what.radio >= 0 )
                 clickRadio( dlg, what.radio, elapsed );
             if( what.row >= 0 )
@@ -613,12 +810,18 @@ static DismissWhat dismissFromEnv( const char *title )
     const char *row = getenv( "ATUI_DISMISS_ROW" );
     const char *readRow = getenv( "ATUI_READBACK" );
     const char *radio = getenv( "ATUI_DISMISS_RADIO" );
+    const char *type = getenv( "ATUI_TYPE" );
+    const char *typeField = getenv( "ATUI_TYPE_FIELD" );
+    const char *clear = getenv( "ATUI_CLEAR" );
 
     what.title = title;
     what.ms = ms != 0 ? atoi( ms ) : 3000;
     what.row = row != 0 ? atoi( row ) : -1;
     what.readRow = readRow != 0 ? atoi( readRow ) : -1;
     what.radio = radio != 0 ? atoi( radio ) : -1;
+    what.type = type;
+    what.typeField = typeField != 0 ? atoi( typeField ) : 0;
+    what.clear = clear != 0 ? atoi( clear ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -744,6 +947,36 @@ static void runApp()
             say( "kit: switchModel() answered %d after %lu ms, active now %d [%s]\n",
                  answered, (unsigned long) (GetTickCount() - before),
                  pmModelActive(), pmModelLabel( pmModelActive() ) );
+            }
+        }
+
+    /* ATUI_SETTINGS asks for the native settings form.  It is the first dialog here
+     * with editable text, and therefore the first that can fail in the direction the
+     * others never travelled: text out of a control and back into the application's
+     * own bytes.  The values are printed before the box and after it, which is the
+     * only way to tell an "unchanged" answer from a wrong one. */
+    if( getenv( "ATUI_SETTINGS" ) != 0 )
+        {
+        PmSettings shown;
+        pmSettingsSnapshot( &shown );
+        say( "kit: settings=%s, shown prompt %d, wheel %d, request %d, mode %d,"
+             " agent %d, judge %d [%s], cmd %ld\n",
+             gPmDialogs != 0 && gPmDialogs->settings != 0 ? "yes" : "no",
+             shown.promptLines, shown.wheelLines, shown.requestMinutes,
+             shown.permissionMode, shown.agentAvailable, shown.judgeSeconds,
+             shown.judgeModel, (long) shown.commandTimeout );
+        if( gPmDialogs != 0 && gPmDialogs->settings != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Settings" ) );
+            const int answered = gPmDialogs->settings();
+            PmSettings now;
+            pmSettingsSnapshot( &now );
+            say( "kit: settings() answered %d (%s); now prompt %d, wheel %d,"
+                 " request %d, mode %d, judge %d [%s], cmd %ld\n",
+                 answered, kitAnswer( answered ),
+                 now.promptLines, now.wheelLines, now.requestMinutes,
+                 now.permissionMode, now.judgeSeconds, now.judgeModel,
+                 (long) now.commandTimeout );
             }
         }
 
