@@ -1124,9 +1124,66 @@ Gates: era sweep 246 of 246 compile clean; three Linux build directories plus th
 a fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build
 answers rc 0, build id `2c1d`.
 
-Still to do, in order: `settings`, `prompts`, `providers`, `undo` and `sessions`, one per
-commit, and a real click on the target for this dialog when somebody unlocks it. "MSVC plus
-the classic driver" remains its own unmeasured question.
+`settings` is the kit's fourth field, and it changed the front rather than just adding a
+dialog: it is the first one the user can *type into*, and text leaving a control needs the
+conversion the other way. `DLG_SETTINGS` is three numeric fields with their ranges written
+beside them, the permission either-or-three, and the judging model. The ranges come from
+`pmSettingsSnapshot()` rather than being written into the template, because the hint text is
+supposed to say what the application accepts and not what the template author guessed. A
+build with no agent hides the agent's radio and the judging fields, and OK then changes none
+of them; the driver logs how many fields it showed, which is how "hidden" is distinguishable
+from "shown and ignored".
+
+The numeric fields keep the tvision editor's rule, as `pmdlg.cpp` keeps it: a field with no
+digit in it at all leaves that setting alone, and counting starts at the first digit. It is
+a strange rule in a native box, where an empty field looks like a mistake the program should
+have caught. It stays strange here because three dialogs with three opinions about what an
+empty box means is three ways for the same OK button to lie, and the tvision dialog and the
+PM dialog both already keep it.
+
+`winuiWideToText` is the new function: read the control through `GetDlgItemTextW`, convert
+into the front's bytes, hand the application CP437 rather than the ANSI page. What it
+measured is the part that had been assumed. The first version treated a zero return from
+`WideCharToMultiByte` as "something did not map" and logged then. On the first run a
+character with no CP437 byte arrived, came back as a question mark, and produced no log line
+at all -- because the function substitutes the default character and *returns success*. It
+fails only with `WC_NO_BEST_FIT_CHARS`, or on a bad argument. The truth is in the last
+parameter, so the code passes a flag and reads it.
+
+Measured on the Windows 10 target with image `49e25951…`, and on wine against the same
+code:
+
+- refuse: no `applied` line at all, and `answered 1` -- the dialog appeared, which is the
+  whole of what the kit answer means;
+- accept without touching anything: applies what it opened with, bytes and all;
+- empty the prompt-height field, accept: applies 5, the value it opened on -- the rule, not
+  the widget;
+- type `8`, accept: applies 8; type `x8y`: applies 8, counting from the first digit;
+- type e-acute into the judging-model field: the application receives
+  `6D 6F 64 82` -- `mod` then byte 0x82, which is what code page 437 makes of U+00E9, the
+  byte the grid would draw -- and no warning, because nothing failed;
+- type U+4E2D twice: receives `3F 3F`, and the log line `some character(s) of 2 are not in
+  code page 437: wrote ? for them`. This is the outbound counterpart of the inbound
+  C-cedilla measurement, and it is the first time the front has had to say *no* to a
+  character rather than translate it;
+- click the agent radio: `mode 2`;
+- the no-agent run: `7 field(s) shown` against 11, `mode 1` kept unchanged.
+
+Two limits belong with those numbers. Typing was done by `SetWindowTextW` with code points
+named in hex, not by keystrokes: that measures the control-to-application path, which is what
+the conversion is, but it does not measure a keyboard layout or an input method delivering
+those code points in the first place, and nothing here claims it does. And the accept and
+refuse paths are again the messages a click posts -- the target's session locked during the
+theme work and has not come back, so this front still owes a real-pointer pass across all
+four dialogs. The measurements above are the ones that do not need a desktop; that
+distinction is the reason it is written down rather than assumed away.
+
+Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest; a
+fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
+rc 0, build id `9e35`.
+
+Still to do, in order: `prompts`, `providers`, `undo` and `sessions`, one per commit, plus
+that real-pointer pass. "MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
