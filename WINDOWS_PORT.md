@@ -1182,8 +1182,97 @@ Gates: era sweep 246 of 246 compile clean; three Linux build directories plus th
 fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
 rc 0, build id `9e35`.
 
-Still to do, in order: `prompts`, `providers`, `undo` and `sessions`, one per commit, plus
-that real-pointer pass. "MSVC plus the classic driver" remains its own unmeasured question.
+`undo` is the fifth field this front has answered -- seventh in `PmDialogs`, with `prompts`
+and `providers` still unanswered ahead of it -- and its fourth template: the journal list
+with two verbs and no OK. Same five parts as `tools/os2/atuipm.rc`'s 905 -- header, list,
+Restore, Discard, status line -- over the same seam: `pmUndoCount()`, `pmUndoLabel()` and
+`pmUndoHeader()` fill the box, `pmUndoNeedsConfirm()` and `pmUndoQuestion()` are the
+permission policy the tvision path applies to a restore, and
+`pmUndoRestore()`/`pmUndoDiscard()` do the work and report back through `msg`. A row is an
+ordinal, a path and a clock, and the dialog has no opinion about what any of them mean.
+
+Two things in it are not widgets. The first is row identity: an entry is named by the number
+its row's text opens with, as in tvision and `pmdlg.cpp`, and the template deliberately has
+no `LBS_SORT`. A sorted list box would put `10.` above `2.`, and the box would then display
+one file and restore another on any journal past nine entries. Measured on the target with
+eleven entries: display row 10 reads `11. include\atui\core\format.h` and restores exactly
+that file. Using the display index would have answered correctly right up until something
+sorted it, which is the shape of bug worth paying a parse for.
+
+The second is the nested modal box. Both verbs can ask a question, so a message box sits
+above a modal dialog above a disabled frame, and a message box disables its owner -- so the
+harness reads the enabled state of both windows at three points, from outside the driver:
+
+- while the box is up: `dialog disabled, frame disabled`;
+- after it closes: `dialog enabled, frame disabled`.
+
+The frame is not left clickable by the box on its way out, which is the failure this
+arrangement invites. Restore asks only when the application's own rules would not let it
+write that file -- so a policy that protects `.env` protects it from this box too -- Discard
+asks always, and both default to No, matching tvision's answer buttons and `pmdlg.cpp`'s
+`MB_DEFBUTTON2`.
+
+Measured on the Windows 10 target with image `571d55fc…` and on wine against the same code:
+
+- refusing changes nothing and answers 1;
+- Restore with no row chosen says `Pick a row first.` and stays open;
+- row 0 with No answers 7 (`IDNO`), says `Not restored: you said no`, restores nothing;
+- row 0 with Yes restores; row 1 needs no question at all, which is the policy arriving
+  rather than the widget responding;
+- Discard with Yes leaves two entries where there were three, and the driver's own refill
+  logs `2 row(s)` -- the only proof offered that the list came back from the journal rather
+  than being redrawn;
+- a switched-off journal opens with 0 rows and the header that explains it, and Restore
+  there says `Pick a row first.` like any other empty selection;
+- the header *wraps* into its two rows: a Win32 static word-wraps where tvision's
+  `TStaticText` clips, so the two-row space tvision gives up front is paid for the same way
+  here and used better;
+- the widest row is measured in the list's own font and handed to `LB_SETHORIZONTALEXTENT`:
+  521 px of text in 445 px of list on the target (428 px once the scroll bars exist), 430
+  in 377 on wine. Either number alone means nothing; together they say the scroll bar is
+  the size of the content.
+
+Then the survey, which found a bug in work already pushed. The harness now reads every
+control of an open dialog -- class, caption, and whether the window the resource compiler
+built carries `WS_TABSTOP` -- and switch-model's list box did not. A keyboard user could Tab
+from the hint straight to OK, be told `accepted with nothing selected`, and be unable to
+choose a model at all. Every test written against that dialog had clicked it, which is
+precisely the class of defect a click-driven rig cannot see and a user reports as "awkward".
+One word in the template fixed it, and the survey reads 3 of 4 controls reachable on both
+machines, the hint static being the only thing left out.
+
+The other three dialogs came out correct and were left alone, for a reason worth recording
+next to the counts: only the first button of a radio group takes a tab stop, and
+`CheckRadioButton` moves that stop to the selected button. Settings, opened on mode 1, shows
+the stop on `In-project work is fine`; theme, opened on classic, shows it on Classic. So 9 of
+23 and 3 of 5 are the templates being right, not two more bugs waiting. A classic `DIALOG`
+also adds `WS_TABSTOP` to `EDIT` controls by itself -- settings' five fields are reachable
+without being told -- which is why only the list box needed the word.
+
+Three limits of the method, because two of them cut across everything above. Tab is a posted
+key message reaching the dialog manager's `IsDialogMessage`, which is what a keystroke
+becomes but is not a keyboard: no scan code, no layout. And the focus position itself is not
+reported, because the only call that answers another thread's focus is `GetGUIThreadInfo`,
+which arrived with Windows 2000 -- newer than the Windows 98 this port is aimed at -- so BC5
+has never heard of it and importing it would link cleanly and fail to load on the target. And
+the clicks and button presses in these runs are still the messages a click posts: the
+target's session has stayed locked, so all four dialogs still owe a real-pointer pass.
+
+Two fixes to the rig came with it, both found by being fooled by it. A dialog that correctly
+refuses to close (OK with nothing selected) was left open until a timer killed the process,
+so the run ended by signal and the kit's answer was never logged; the helper now closes it
+with a line saying so, and every run in the matrix ends with exit 0. And the two-minute wait
+for input is patience for a person, so `ATUI_IDLE_SECONDS` shortens it for runs that have
+nobody to wait for -- otherwise twenty dialog runs take forty minutes and every one ends
+badly.
+
+Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest; a
+fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
+rc 0, build id `1a3e`.
+
+Still to do, in order: `prompts`, `providers` and `sessions`, one per commit, plus that
+real-pointer pass across all four dialogs. "MSVC plus the classic driver" remains its own
+unmeasured question.
 
 ## Open questions
 
