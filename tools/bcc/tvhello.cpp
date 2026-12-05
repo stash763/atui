@@ -318,6 +318,190 @@ void pmModelChosen( int index )
 
 } /* extern "C" */
 
+/* --------------------------------------------------------------- undo ------ */
+
+/* The journal the undo box lists.  In the application these are entries read from
+   atui's own journal directory, ordered the way the application orders them (an
+   interrupted write first, then newest first), and a row carries an ordinal, a path
+   and the clock of the saved copy.  Here they are a table, because what is under
+   test is the dialog and the seam rather than the file format -- but it is a table
+   built in the shapes that make the interesting cases possible: more than nine
+   rows, so an ordinal in double digits has to come from the row's own digits rather
+   than from its position; a path longer than the dialog, which is what the
+   horizontal scroll bar's extent is measured against; and one entry whose restore
+   needs a person and one whose does not, which is the permission policy arriving in
+   a native box.  ATUI_UNDO_ROWS and ATUI_UNDO_NOASK set those; the defaults are
+   three rows, the first one needing a yes. */
+#define kUndoMax 16
+
+static int  gUndoSeen;
+static int  gUndoCount;
+static char gUndoTarget[ kUndoMax ][ 96 ];
+static char gUndoClock[ kUndoMax ][ 16 ];
+static char gUndoStamp[ kUndoMax ][ 32 ];
+static int  gUndoAsks[ kUndoMax ];
+
+static void undoDefaults( void )
+{
+    /* A journal that is switched off holds nothing, and its header says so in the
+       application's words; rows alongside that header would be a state the real
+       application cannot be in. */
+    if( getenv( "ATUI_UNDO_OFF" ) != 0 )
+        {
+        gUndoCount = 0;
+        gUndoSeen = 1;
+        return;
+        }
+
+    const char *rows[] = {
+        "src\\main.cpp",
+        "src\\tui\\app.cpp",
+        "docs\\notes\\a-relative-path-long-enough-to-need-the-scroll-bar\\restoring.md",
+        "src\\core\\journal.cpp",
+        "tests\\core\\test_journal.cpp",
+        "src\\tui\\pmdialogs.h",
+        "docs\\README.md",
+        "src\\tui\\keys.cpp",
+        "tools\\bcc\\tvhello.cpp",
+        "src\\core\\config.cpp",
+        "include\\atui\\core\\format.h"
+    };
+    const int want = getenv( "ATUI_UNDO_ROWS" ) != 0
+                         ? atoi( getenv( "ATUI_UNDO_ROWS" ) ) : 3;
+    int i, n = want;
+
+    if( n < 0 )
+        n = 0;
+    if( n > (int) ( sizeof( rows ) / sizeof( rows[ 0 ] ) ) )
+        n = (int) ( sizeof( rows ) / sizeof( rows[ 0 ] ) );
+
+    for( i = 0; i < n; ++i )
+        {
+        strcpy( gUndoTarget[ i ], rows[ i ] );
+        if( i == 1 && getenv( "ATUI_ACCENT" ) != 0 )
+            strcpy( gUndoTarget[ i ], "src\\accent \x80 file.cpp" );
+        /* MM-DD HH:MM, which is what the application's row shows, and a full stamp
+           for the questions to name. */
+        sprintf( gUndoClock[ i ], "12-%02d %02d:%02d", 4 + i / 24, 9 + i, 7 + 3 * i );
+        sprintf( gUndoStamp[ i ], "2026-12-%02d %02d:%02d:%02d", 4 + i / 24,
+                 9 + i, 7 + 3 * i, i );
+        /* The permission policy, asked once per row: the first row is the one whose
+           file atui's rules would not overwrite without a person, unless the run
+           says nothing should ask. */
+        gUndoAsks[ i ] = getenv( "ATUI_UNDO_NOASK" ) == 0 && i == 0;
+        }
+
+    gUndoCount = n;
+    gUndoSeen = 1;
+}
+
+extern "C" {
+
+int pmUndoCount( void )
+{
+    if( !gUndoSeen )
+        undoDefaults();
+    return gUndoCount;
+}
+
+const char *pmUndoLabel( int index )
+{
+    static char label[ 192 ];
+
+    if( index < 0 || index >= gUndoCount )
+        return "";
+    sprintf( label, "%d. %s   %s", index + 1, gUndoTarget[ index ],
+             gUndoClock[ index ] );
+    return label;
+}
+
+const char *pmUndoTarget( int index )
+{
+    return index >= 0 && index < gUndoCount ? gUndoTarget[ index ] : "";
+}
+
+const char *pmUndoStamp( int index )
+{
+    return index >= 0 && index < gUndoCount ? gUndoStamp[ index ] : "";
+}
+
+const char *pmUndoHeader( void )
+{
+    static char text[ 192 ];
+
+    if( getenv( "ATUI_UNDO_OFF" ) != 0 )
+        return "The undo journal is switched off ([undo] enabled), so atui holds "
+               "no copies of anything.";
+    /* The application's own shape: directory, how much is kept, and a word about
+       interrupted writes.  Long enough to be worth measuring against the width of
+       the static it lands in. */
+    sprintf( text, "%s - %d saved, %d.%03d KiB of 512.0 KiB%s",
+             getenv( "ATUI_UNDO_DIR" ) != 0 ? getenv( "ATUI_UNDO_DIR" )
+                                            : "C:\\Users\\stash\\.atui\\journal",
+             gUndoCount, 12 + gUndoCount, 340 + 11 * gUndoCount,
+             getenv( "ATUI_UNDO_PENDING" ) != 0 ? ", 1 interrupted" : "" );
+    return text;
+}
+
+int pmUndoNeedsConfirm( int index )
+{
+    return index >= 0 && index < gUndoCount ? gUndoAsks[ index ] : 0;
+}
+
+void pmUndoQuestion( int index, char *buf, int bufLen )
+{
+    if( buf == 0 || bufLen <= 0 )
+        return;
+    buf[ 0 ] = '\0';
+    if( index < 0 || index >= gUndoCount )
+        return;
+    /* The application's words, because the front shows what it is handed and a
+       harness that wrote friendlier ones would be measuring its own text. */
+    sprintf( buf,
+             "Restore '%s'?\n\nIt held these bytes on %s, and atui's rules would "
+             "not overwrite the file without asking a person:\n\n  outside the "
+             "project, exact mode\n\nPut the saved copy back?",
+             gUndoTarget[ index ], gUndoStamp[ index ] );
+}
+
+void pmUndoRestore( int index, char *msg, int msgLen )
+{
+    if( msg != 0 && msgLen > 0 )
+        msg[ 0 ] = '\0';
+    if( index < 0 || index >= gUndoCount )
+        return;
+    say( "undo: restored %s\n", gUndoTarget[ index ] );
+    if( msg != 0 && msgLen > 0 )
+        sprintf( msg, "restored %s", gUndoTarget[ index ] );
+}
+
+void pmUndoDiscard( int index, char *msg, int msgLen )
+{
+    int i;
+
+    if( msg != 0 && msgLen > 0 )
+        msg[ 0 ] = '\0';
+    if( index < 0 || index >= gUndoCount )
+        return;
+    say( "undo: discarded %s\n", gUndoTarget[ index ] );
+    if( msg != 0 && msgLen > 0 )
+        sprintf( msg, "Discarded the copy of %s", gUndoTarget[ index ] );
+
+    /* The entry really goes away, which is the point: the dialog refills from the
+       journal after acting, and "one row fewer, and the rows renumbered" is the
+       measurement that the refill is the journal rather than a repaint. */
+    for( i = index; i + 1 < gUndoCount; ++i )
+        {
+        strcpy( gUndoTarget[ i ], gUndoTarget[ i + 1 ] );
+        strcpy( gUndoClock[ i ], gUndoClock[ i + 1 ] );
+        strcpy( gUndoStamp[ i ], gUndoStamp[ i + 1 ] );
+        gUndoAsks[ i ] = gUndoAsks[ i + 1 ];
+        }
+    --gUndoCount;
+}
+
+} /* extern "C" */
+
 class TvHello : public TApplication
 {
 
@@ -407,8 +591,10 @@ static void noteClipboard( TStringView text )
  * control named by ATUI_TYPE_FIELD.  Hex rather than text because the interesting
  * characters are the ones no console in this chain can carry -- U+4E2D is what proves
  * the front's outbound conversion substitutes and says so -- and because a shell is
- * then not part of what the test depends on.  All of them address controls by class
- * and style, never by the driver's ids. */
+ * then not part of what the test depends on.  ATUI_PUSH presses the n-th push button
+ * and ATUI_ANSWER=yes|no answers the question box that a verb asks, which is the only
+ * way to reach the second modal layer from outside.  All of them address controls by
+ * class and style, never by the driver's ids. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
 struct DismissWhat
@@ -421,6 +607,10 @@ struct DismissWhat
     const char *type; // code points to write into an edit control, in hex
     int typeField;    // which edit control (by order), when type is set
     int clear;        // edit control to empty (-1 for none): the "left alone" case
+    int push;         // push button to press (posted BM_CLICK), -1 for none
+    int ask;          // question box after a push: 1 answers Yes, 0 answers No, -1 none
+    int note;         // non-zero: write out the dialog's static texts before closing
+    int tab;          // >= 0: write the controls' tab stops, after posting this many Tabs
     int action;
     };
 
@@ -430,7 +620,7 @@ struct DismissWhat
 static const int kWatchMs = 5 * 60 * 1000;
 
 static DismissWhat watchWhat =
-    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, kDismissClose };
+    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -702,11 +892,324 @@ static void clearField( HWND dlg, int field, int elapsed )
     SetWindowTextW( ctl, L"" );
 }
 
+/* The n-th push button of a dialog, again by class and style: BS_PUSHBUTTON is 0
+ * and BS_DEFPUSHBUTTON is 1 in the low four bits of the style, and the other button
+ * classes -- the check box's 2 and 3, the radios' 9 -- are not what this is looking
+ * for.  Written out rather than by name because BC5 has no mask for the button type
+ * field, and inventing one is a quieter bug than writing the number. */
+static HWND nthPushButton( HWND dlg, int n )
+{
+    HWND ctl = 0;
+    int seen = 0;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "BUTTON", 0 );
+        if( ctl == 0 )
+            return 0;
+        if( ((int) GetWindowLong( ctl, GWL_STYLE ) & 0x000f) <= 0x0001 )
+            {
+            if( seen == n )
+                return ctl;
+            ++seen;
+            }
+        }
+}
+
+/* Press a button by its position among the dialog's push buttons, and name it by
+ * the caption it carries.
+ *
+ * Posted, not sent, and that is the difference between this and the radio buttons
+ * above.  A verb on this dialog can open a second modal box, and a SendMessage
+ * would not come back until that box was gone -- leaving this thread parked in the
+ * window manager with the question unanswered and the test looking like a hang.
+ * BM_CLICK still posts BN_CLICKED to the parent, so the dialog manager does its
+ * usual work; what it does not do is wait to be told how it went, which is why the
+ * diary lines come from reading the dialog afterwards rather than from a return. */
+static void clickPushButton( HWND dlg, int which, int elapsed )
+{
+    char piece[ 24 ];
+    char text[ 220 ];
+    WCHAR label[ 32 ];
+    HWND ctl = nthPushButton( dlg, which );
+    int i;
+
+    if( ctl == 0 )
+        {
+        watchNote( "push: no such push button in this dialog", elapsed );
+        return;
+        }
+
+    for( i = 0; i < 32; ++i )
+        label[ i ] = 0;
+    GetWindowTextW( ctl, label, 31 );
+    text[ 0 ] = 0;
+    for( i = 0; i + 16 < (int) sizeof( text ) && i < 16 && label[ i ] != 0; ++i )
+        {
+        sprintf( piece, "%s%04X", i ? " " : "", (unsigned) label[ i ] );
+        strcat( text, piece );
+        }
+    strcat( text, " pressed" );
+    watchNote( text, elapsed );
+
+    PostMessage( ctl, BM_CLICK, 0, 0 );
+}
+
+/* The question box a dialog has just asked: the second #32770, owned by the dialog
+ * rather than being it.  FindWindowEx with no parent walks the top-level windows,
+ * which is where both live. */
+static HWND questionBox( HWND dlg )
+{
+    HWND wnd = 0;
+
+    for(;;)
+        {
+        wnd = FindWindowEx( 0, wnd, "#32770", 0 );
+        if( wnd == 0 )
+            return 0;
+        if( wnd != dlg && (HWND) GetWindow( wnd, GW_OWNER ) == dlg )
+            return wnd;
+        }
+}
+
+/* Answer a question box, recording the state of the windows underneath it first.
+ *
+ * The state is the reason this exists.  A message box disables the window that owns
+ * it, and this dialog is already disabled by the modal loop it was built in, with
+ * the application's frame disabled underneath that.  If the box restored what it
+ * "disabled" the way a naive owner does, the frame would be clickable while a modal
+ * dialog was still up -- a state the driver's own event loop would then have to
+ * survive.  IsWindowEnabled at the three points, from outside the driver, is how
+ * that is known rather than hoped.  The owner is read from the dialog rather than
+ * named, so that this says something about the front's window relationships without
+ * knowing the frame's title. */
+static void answerQuestionBox( HWND dlg, int sayYes, int elapsed )
+{
+    char text[ 200 ];
+    HWND box = 0;
+    HWND owner = (HWND) GetWindow( dlg, GW_OWNER );
+    HWND button;
+    int i;
+
+    for( i = 0; i < 40 && box == 0; ++i )
+        {
+        Sleep( 50 );
+        box = questionBox( dlg );
+        }
+    if( box == 0 )
+        {
+        watchNote( "question: no box appeared", elapsed );
+        return;
+        }
+
+    sprintf( text, "question box up: dialog %s, frame %s",
+             IsWindowEnabled( dlg ) ? "enabled" : "disabled",
+             owner == 0 ? "none"
+                        : (IsWindowEnabled( owner ) ? "enabled" : "disabled") );
+    watchNote( text, elapsed );
+    noteControlText( box, "question caption", elapsed );
+
+    /* Yes is the first button and No the second: the order the box writes them in,
+     * which is also the order the user reads them. */
+    button = nthPushButton( box, sayYes ? 0 : 1 );
+    if( button == 0 )
+        {
+        watchNote( "question: no button to press", elapsed );
+        return;
+        }
+    sprintf( text, "question answered %s", sayYes ? "yes" : "no" );
+    watchNote( text, elapsed );
+    PostMessage( button, BM_CLICK, 0, 0 );
+
+    /* And afterwards the same two readings again.  The box is allowed to have
+     * closed; the dialog underneath is supposed to still be there and still
+     * disabled, and the frame is not supposed to have become clickable on the box's
+     * way out. */
+    for( i = 0; i < 40 && IsWindow( box ); ++i )
+        Sleep( 50 );
+    sprintf( text, "question gone after %d ms: dialog %s, frame %s",
+             i * 50,
+             IsWindow( dlg )
+                 ? (IsWindowEnabled( dlg ) ? "enabled" : "disabled") : "gone",
+             owner == 0 ? "none"
+                        : (IsWindowEnabled( owner ) ? "enabled" : "disabled") );
+    watchNote( text, elapsed );
+}
+
+/* What a dialog's static texts say, which is where this kind of dialog answers:
+ * "Pick a row first." and "restored src\main.cpp" are the only visible difference
+ * between a verb that did something and a verb that did not, and a driver's own log
+ * of what it wrote is the front marking its own homework.  Read from here, it is
+ * what is on the screen when the dialog closes.
+ *
+ * Printed as text with anything outside printable ASCII shown as its code point, so
+ * a line that needs the hex is still readable and a line that does not is not turned
+ * into a wall of numbers. */
+static void noteDialogText( HWND dlg, int elapsed )
+{
+    WCHAR wide[ 128 ];
+    char piece[ 24 ];
+    char text[ 320 ];
+    HWND ctl = 0;
+    int which = 0, i;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "Static", 0 );
+        if( ctl == 0 )
+            break;
+        for( i = 0; i < 128; ++i )
+            wide[ i ] = 0;
+        GetWindowTextW( ctl, wide, 127 );
+
+        text[ 0 ] = 0;
+        sprintf( text, "static %d: ", which );
+        for( i = 0; i < 128 && wide[ i ] != 0; ++i )
+            {
+            if( strlen( text ) + 12 >= (int) sizeof( text ) )
+                break;
+            if( wide[ i ] >= 0x20 && wide[ i ] < 0x7f )
+                {
+                piece[ 0 ] = (char) wide[ i ];
+                piece[ 1 ] = 0;
+                }
+            else
+                sprintf( piece, "\\u%04X", (unsigned) wide[ i ] );
+            strcat( text, piece );
+            }
+        if( wide[ i ] != 0 )
+            strcat( text, " ..." );
+        if( i == 0 )
+            strcat( text, "(empty)" );
+        watchNote( text, elapsed );
+        ++which;
+        }
+    if( which == 0 )
+        watchNote( "note: no static text in this dialog", elapsed );
+}
+
+/* What Tab can reach, and where it goes.
+ *
+ * The style bit is read from the live controls rather than from dialogs.rc, because
+ * that is the only version of the template that runs: RC puts defaults on controls
+ * that do not spell their styles out, and whether those defaults include the tab
+ * stop is exactly the kind of thing a template author believes and does not check.
+ * A control without WS_TABSTOP is one a keyboard user cannot reach, which is a
+ * complaint that arrives weeks later as "the dialog is awkward" and never as a crash.
+ *
+ * Then the key itself: VK_TAB posted to the dialog goes through the modal loop's
+ * IsDialogMessage, which is what a keystroke becomes after TranslateMessage, so the
+ * traversal being measured is the dialog manager's own.  It is not a keyboard: no
+ * scan code, no layout.  Where a real key would differ is the same place it differs
+ * for every posted message in this rig.
+ *
+ * The focus answer is deliberately missing.  The only call that reports another
+ * thread's focus is GetGUIThreadInfo, which BC5's headers have never heard of because
+ * it arrived with Windows 2000 -- newer than the Windows 98 this port is aimed at, so
+ * importing it would be the kind of thing that links fine and fails to load on the
+ * target.  What is measured here is the property that decides reachability, read from
+ * the controls the resource compiler actually built; where the Tab key then walks is
+ * the template's order, and a real keystroke on a machine that can take one remains
+ * the measurement that has to wait. */
+/* A control's text, printed as characters where they are printable and as code
+ * points where they are not: the template's own captions are ASCII and reading
+ * "0052 0065 0073 0074 006F 0072 0065" out of a log to find out that a button says
+ * Restore is a tax on the reader that the instrument can easily pay itself. */
+static void wideToReadable( const WCHAR *wide, char *out, int maxBytes )
+{
+    char piece[ 24 ];
+    int i;
+
+    out[ 0 ] = '\0';
+    for( i = 0; wide[ i ] != 0; ++i )
+        {
+        if( strlen( out ) + 12 >= (size_t) maxBytes )
+            break;
+        if( wide[ i ] >= 0x20 && wide[ i ] < 0x7f )
+            {
+            piece[ 0 ] = (char) wide[ i ];
+            piece[ 1 ] = 0;
+            }
+        else
+            sprintf( piece, "\\u%04X", (unsigned) wide[ i ] );
+        strcat( out, piece );
+        }
+}
+
+static void noteTabStops( HWND dlg, int tabs, int elapsed )
+{
+    char text[ 220 ];
+    HWND ctl = 0;
+    int reached = 0, total = 0;
+
+    if( tabs > 0 )
+        {
+        int i;
+
+        for( i = 0; i < tabs; ++i )
+            {
+            PostMessage( dlg, WM_KEYDOWN, VK_TAB, 1 );
+            PostMessage( dlg, WM_KEYUP, VK_TAB, 0xC0000001 );
+            Sleep( 60 );
+            }
+        sprintf( text, "posted %d Tab key message(s)", tabs );
+        watchNote( text, elapsed );
+        }
+
+    /* FindWindowEx rather than GetWindow(GW_HWNDNEXT): the z-order flags are not
+     * reliable for child windows, and a first attempt using them walked out of the
+     * dialog and kept walking -- 260,000 lines of log before the run ended, which is
+     * the measurement that told me the enumeration was wrong.  A cap goes in for the
+     * same reason: an instrument that cannot stop is an instrument that hides the
+     * next one.  Each line names the control by class and caption, because a survey
+     * that reports positions makes the reader reconstruct which control was meant. */
+    for(;;)
+        {
+        DWORD style;
+        char class_ename[ 32 ];
+        WCHAR wide[ 96 ];
+        char label[ 128 ];
+
+        ctl = FindWindowEx( dlg, ctl, 0, 0 );
+        if( ctl == 0 || ++total > 40 )
+            break;
+        style = (DWORD) GetWindowLong( ctl, GWL_STYLE );
+        if( style & WS_TABSTOP )
+            ++reached;
+
+        GetClassNameA( ctl, class_ename, sizeof( class_ename ) );
+        GetWindowTextW( ctl, wide, (int) ( sizeof( wide ) / sizeof( wide[ 0 ] ) ) - 1 );
+        wide[ (sizeof( wide ) / sizeof( wide[ 0 ] )) - 1 ] = 0;
+        wideToReadable( wide, label, sizeof( label ) );
+
+        sprintf( text, "%s \"%s\" -- %s", class_ename, label,
+                 (style & WS_TABSTOP) ? "in the tab order"
+                                      : (style & WS_DISABLED)
+                                            ? "not, and disabled"
+                                            : "NOT in the tab order" );
+        watchNote( text, elapsed );
+        }
+    if( total > 40 )
+        {
+        sprintf( text, "keyboard: stopped after %d controls", total );
+        watchNote( text, elapsed );
+        total = 40;
+        }
+    sprintf( text, "keyboard: %d of %d control(s) in the tab order", reached, total );
+    watchNote( text, elapsed );
+}
+
 static DWORD WINAPI dismissThread( void *argp )
 {
     const DismissWhat what = *(DismissWhat *) argp;
-    const int until = what.action == kDismissWatch ? kWatchMs : what.ms + 2000;
-    int seen = 0, done = 0;
+    /* A question box is a second thing to wait for after the dialog: it has to
+     * appear, be read, and be answered before this helper has any business closing
+     * the dialog underneath it, so the budget grows when the run asks for one. */
+    const int until = what.action == kDismissWatch
+                          ? kWatchMs
+                          : what.ms + 2000 + (what.ask >= 0 ? 6000 : 0);
+    int seen = 0, done = 0, gone = 0;
+    HWND lastDlg = 0;
 
     for( int elapsed = 0; elapsed < until && !done; elapsed += 50 )
         {
@@ -724,8 +1227,11 @@ static DWORD WINAPI dismissThread( void *argp )
             {
             watchNote( done ? "dialog gone after our doing"
                             : "dialog gone by itself", elapsed );
+            gone = 1;
             break;
             }
+        if( dlg != 0 )
+            lastDlg = dlg;
 
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
@@ -755,6 +1261,19 @@ static DWORD WINAPI dismissThread( void *argp )
                 else
                     watchNote( "no list box to select in", elapsed );
                 }
+            /* A verb after a row, not before: what the button does is decided by
+             * which row is selected at the moment it is pressed, and a helper that
+             * pressed first would be measuring the dialog's answer to no row at
+             * all.  A question box comes after the verb for the same reason -- it is
+             * the verb that asks it. */
+            if( what.push >= 0 )
+                clickPushButton( dlg, what.push, elapsed );
+            if( what.ask >= 0 )
+                answerQuestionBox( dlg, what.ask, elapsed );
+            if( what.note != 0 )
+                noteDialogText( dlg, elapsed );
+            if( what.tab >= 0 )
+                noteTabStops( dlg, what.tab, elapsed );
             if( what.action == kDismissOK )
                 {
                 watchNote( "posting WM_COMMAND/IDOK", elapsed );
@@ -767,6 +1286,18 @@ static DWORD WINAPI dismissThread( void *argp )
                 }
             done = 1;
             }
+        }
+
+    /* A dialog that is still open when the budget runs out is a dialog that refused
+     * to be closed, which for two of these fronts is the correct answer: accepting
+     * with nothing selected stays put.  Leaving it open meant the run only ended when
+     * a timer killed the process, so the guard's own log line was the last thing
+     * written and the kit's answer never was -- measuring a refusal by hanging is not
+     * measuring it.  Close it and say that this helper did. */
+    if( seen && !gone && lastDlg != 0 )
+        {
+        watchNote( "still open at the end of the budget: closing it here", 0 );
+        PostMessage( lastDlg, WM_CLOSE, 0, 0 );
         }
     return 0;
 }
@@ -813,6 +1344,8 @@ static DismissWhat dismissFromEnv( const char *title )
     const char *type = getenv( "ATUI_TYPE" );
     const char *typeField = getenv( "ATUI_TYPE_FIELD" );
     const char *clear = getenv( "ATUI_CLEAR" );
+    const char *push = getenv( "ATUI_PUSH" );
+    const char *answer = getenv( "ATUI_ANSWER" );
 
     what.title = title;
     what.ms = ms != 0 ? atoi( ms ) : 3000;
@@ -822,6 +1355,12 @@ static DismissWhat dismissFromEnv( const char *title )
     what.type = type;
     what.typeField = typeField != 0 ? atoi( typeField ) : 0;
     what.clear = clear != 0 ? atoi( clear ) : -1;
+    what.push = push != 0 ? atoi( push ) : -1;
+    what.ask = answer == 0 ? -1
+             : strcmp( answer, "yes" ) == 0 ? 1
+             : strcmp( answer, "no" ) == 0 ? 0 : -1;
+    what.note = getenv( "ATUI_NOTE" ) != 0 ? 1 : 0;
+    what.tab = getenv( "ATUI_TAB" ) != 0 ? atoi( getenv( "ATUI_TAB" ) ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -980,6 +1519,32 @@ static void runApp()
             }
         }
 
+    /* ATUI_UNDO asks for the native undo list.  Two things make this dialog unlike
+     * the three before it: its rows name files that a verb then overwrites, so the
+     * row that is selected when a button is pressed is the whole meaning of the
+     * click; and its verbs can ask a second question before they act, which puts a
+     * modal box above a modal box above the driver's window.  The journal is printed
+     * before and after, because "one row fewer" is the only visible proof that the
+     * list was rebuilt from the journal rather than merely redrawn. */
+    if( getenv( "ATUI_UNDO" ) != 0 )
+        {
+        say( "kit: undo=%s, %d entry(ies) in the journal\n",
+             gPmDialogs != 0 && gPmDialogs->undo != 0 ? "yes" : "no",
+             pmUndoCount() );
+        for( int i = 0; i < pmUndoCount(); ++i )
+            say( "kit: row %d [%s] confirm %d\n", i, pmUndoLabel( i ),
+                 pmUndoNeedsConfirm( i ) );
+        say( "kit: header [%s]\n", pmUndoHeader() );
+        if( gPmDialogs != 0 && gPmDialogs->undo != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Undo a file change" ) );
+            const int answered = gPmDialogs->undo();
+            say( "kit: undo() answered %d (%s); %d entry(ies) left, first [%s]\n",
+                 answered, kitAnswer( answered ), pmUndoCount(),
+                 pmUndoCount() > 0 ? pmUndoLabel( 0 ) : "(none)" );
+            }
+        }
+
     /* Twelve real events, because a run that only proves the first key arrives
      * proves the first key arrives.  TProgram::getEvent is a poll: it waits
      * eventWaitTimeout() -- 20 ms -- and returns evNothing when nothing came, so
@@ -995,7 +1560,17 @@ static void runApp()
      * waiting: with its window destroyed, one version of this loop went through
      * 6000 polls in under a second, which measures a CPU rather than a timeout.
      * The heartbeat is there so a log says which of the two it is looking at. */
-    const unsigned long kIdleMsToGiveUp = 120000;
+    /* Two minutes for the dialog-free case.  ATUI_IDLE_SECONDS shortens it for a run
+     * that has nobody to wait for -- every dialog case, which opens its dialog, acts
+     * on it from the helper thread and then would otherwise sit out the full two
+     * minutes being interesting to nobody.  A matrix whose every run ends in SIGTERM
+     * cannot claim the application carried on afterwards, which is one of the things
+     * these runs are for; the default stays two minutes because the runs that wait for
+     * a real keystroke across a network are the ones that needed it. */
+    const char *idleSeconds = getenv( "ATUI_IDLE_SECONDS" );
+    const unsigned long kIdleMsToGiveUp = idleSeconds != 0
+                                             ? (unsigned long) atoi( idleSeconds ) * 1000UL
+                                             : 120000UL;
     int taken = 0;
     unsigned long idleSince = GetTickCount();
     int shownCols = (int) THardwareInfo::getScreenCols();
