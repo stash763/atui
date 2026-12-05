@@ -998,24 +998,80 @@ never act -- exists because the first target run lost its measurement to a race 
 helper closing the box at 90 seconds. A test with two actors and no referee is not a test;
 every accept and refuse on the target is now a click.
 
-One measured fact changes how the rest of these dialogs should be written. Text enters a
-control through an A call, and A calls read bytes with the ANSI page rather than the OEM page:
-on the target, `GetACP` 1252 and `GetOEMCP` 437, a row fed to `LB_ADDSTRING` containing byte
-`0x80` came back through the accessibility interface as `U+20AC` -- the euro sign CP1252 makes
-of that byte, not the `e-acute` CP437 makes of it. The driver's own painting is immune because
-it converts CP437 to UTF-16 itself and calls `ExtTextOutW`. A dialog meant to show what the
-grid shows has to make the same conversion and use the W entry points, which means this
-front's `MessageBoxA` and `LB_ADDSTRING` are already a little wrong for text above 0x7f.
-Provider names and prompts come from a file the user writes, so it is not hypothetical, and it
-is better fixed before more dialogs are written in the A dialect.
+One measured fact changes how the rest of these dialogs should be written. Text enters
+a control through an A call, and A calls read bytes with the ANSI page rather than the
+OEM page: on the target, `GetACP` 1252 and `GetOEMCP` 437, a row fed to `LB_ADDSTRING`
+containing byte `0x80` came back through the accessibility interface as `U+20AC` --
+the euro sign CP1252 makes of that byte. Code page 437's reading of `0x80` is `U+00C7`,
+a C-cedilla; this entry first called it an e-acute, which is `0x82`, and the mistake
+is exactly why `tools/bcc/cprobe.cpp` exists: the tables are not memorable and being
+confident about them is not a measurement. The driver's own painting is immune because it
+converts CP437 to UTF-16 itself and calls `ExtTextOutW`. A dialog meant to show what the
+grid shows has to make the same conversion and use the W entry points, which meant this
+front's `MessageBoxA` and `LB_ADDSTRING` were already a little wrong for text above 0x7f.
+Provider names and prompts come from a file the user writes, so it is not hypothetical,
+and it is better fixed before more dialogs are written in the A dialect. The entry below,
+from the next day, is that fix.
 
 Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest; a
 fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
 rc 0, build id `0f65`.
 
-Still to do, in order: dialog text through the W calls with the driver's CP437 conversion;
-then `theme`, `settings`, `prompts`, `providers`, `undo` and `sessions`, one per commit.
-"MSVC plus the classic driver" remains its own unmeasured question.
+Dialog text now goes through the W calls, which is the fix that note asked for, and the
+instrument for it is a read rather than a look. `ATUI_READBACK=N` in the harness sends
+`LB_GETTEXT` through `SendMessageW` for row N when the dialog appears and writes what
+comes back as code points. Reading the control instead of photographing it matters: a
+screenshot is a claim about a font as much as about a string, and the two came apart in
+this very increment (below). The read is done from the helper thread in the same process,
+so it needs no desktop -- the target was behind its lock screen for the measurement and the
+number arrived the same.
+
+The before number is in the note above. The after number, same target, same row (`accent ` +
+`0x80` + ` row`), image `2013c7db…`: `0061 0063 0063 0065 006E 0074 0020 00C7 0020 0072
+006F 0077` -- `accent `, then `U+00C7`, the C-cedilla code page 437 makes of that byte,
+which is the glyph the grid behind the dialog paints for it. The run logs the machine's
+two pages beside the number (`ANSI code page 1252, OEM code page 437`), because a code
+point quoted without the page it was converted against is a number without a question.
+`tools/bcc/cprobe.cpp` is the reference that settles such questions without memory: it asks
+`MultiByteToWideChar` with 437, `CP_ACP` and `CP_OEMCP` for the bytes this front uses and
+prints the answers, and the target and the wine prefix agree byte for byte.
+
+`winuiTextToWide` lives in the driver, beside the `cellsToWide` that painting converts with,
+rather than in the dialog unit, because "the front's text is CP437" is one fact about the
+front and a second copy of the answer is how a dialog comes to disagree with the screen
+it belongs to. It converts through code page 437, warns once and widens byte-by-byte if
+the system refuses that page, and says so when it truncates. `winAboutDialog` converts
+and calls `MessageBoxW`; the model list converts each label and calls `SendMessageW` with
+`LB_ADDSTRING`; `DialogBoxParamA` became `DialogBoxParamW`. On that same target image the
+dialog paths still do what they did before the change: close box gives `answer 2`, a posted
+row selection and `IDOK` give `accepted row 2` with the application logging `model: chosen
+2 [local-7b], was 1`, and OK with nothing selected is still ignored with the dialog left
+open. About opens and closes with `answer 1`. Wine runs the fuller matrix -- accept keeping
+the active row, and no models at all declining with answer 0 -- against the same code.
+
+Two facts from the same runs. `MAKEINTRESOURCE` follows the A dialect in BC5's headers, so a
+template id passed to a W call has to be `MAKEINTRESOURCEW`; the compiler refuses the mix,
+and should, since a resource number that arrives widened one way and read the other is a
+null handle at run time rather than a diagnostic. And the helper's `ok` action dismisses a
+dialog built from a template but does nothing to a system message box: the box's procedure
+wants its own button, and `close` is what ends a one-button message box (answering `IDOK`,
+so it measures the same thing). Worth recording because the About box looked briefly like
+a hang.
+
+The last fact is a limit rather than a bug, and the screenshot that found it says something
+about instruments. Getting the code point right is as far as a dialog goes: a dialog draws
+with the desktop's UI font, and that font carries no box-drawing characters. The About
+box on wine, enlarged, reads `accents Çüé and box` followed by eight empty boxes --
+the accents correct, from bytes `0x80 0x81 0x82`, and the `0xB0..0xDF` sample arriving as
+`U+2591..U+2580` correctly and drawing as nothing at all. A dialog is not the grid, and this
+front should not promise that it looks like one.
+
+Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest;
+the windowed image builds and runs (`a34dfce1…`) with the dialog matrix green on wine;
+the OS/2 Watcom build answers rc 0, build id `ba0a`.
+
+Still to do, in order: `theme`, `settings`, `prompts`, `providers`, `undo` and `sessions`,
+one per commit. "MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
