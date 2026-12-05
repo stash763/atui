@@ -4,6 +4,9 @@
 #   tools/bcc/bcc-run.sh compile src/tui/theme.cpp      # one file, shows output
 #   tools/bcc/bcc-run.sh sweep                            # everything, table + message counts
 #   tools/bcc/bcc-run.sh probe t_stdmap.cpp               # one file, compiler+linker, run it
+#   tools/bcc/bcc-run.sh probe $PWD/tools/bcc/cprobe.cpp  # what this machine's code pages say
+#         (probe wants an absolute path: it hands the name straight to bcc32, and
+#         wpath turns a relative one into Z:\name rather than resolving it here)
 #   tools/bcc/bcc-run.sh gui-probe [tools/bcc/probe_winui.cpp]  # a Win32 GUI image: -tW, run, show its log
 #   tools/bcc/bcc-run.sh res-probe [probe_res]        # .rc -> .res -> image -> live dialog
 #   tools/bcc/bcc-run.sh gui-build [tools/bcc/tvhello.cpp]      # the classic layer + an app as a windowed image, run it

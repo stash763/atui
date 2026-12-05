@@ -82,12 +82,51 @@ static void say( const char *fmt, ... )
  * stub that never asks. */
 const PmDialogs *gPmDialogs = 0;
 
+/* Text with bytes above 0x7f, which is the interesting case on this front and the
+   reason these two strings exist.  The application's text is CP437 -- what the
+   tvision buffer holds -- and a Win32 control filled through an A call reads those
+   bytes as the machine's ANSI page instead: measured on the Windows 10 target,
+   GetACP 1252 and GetOEMCP 437, byte 0x80 arrived in a list box as U+20AC, a euro
+   sign, where the grid behind it and code page 437 both say U+00C7, a C-cedilla.  The
+   driver's fix is to convert and call the W functions, so the two samples below are
+   what proves the fix on two different calls: a row in a list box, and a line in a
+   message box.
+
+   The bytes are chosen to be unmistakable once the tables are read out, which the
+   probe at tools/bcc/cprobe.cpp does: 0x80..0x82 are Ç, u-umlaut and e-acute in CP437
+   and a euro sign, an undefined control slot and a low quotes in CP1252; 0xB0..0xDF is
+   the shade and box-drawing range -- the range the driver's painting code gives as the
+   whole reason the front is CP437 -- and CP1252 reads it as degrees, superscripts and a
+   run of accented capitals where a frame corner belongs.
+
+   Note what the samples also show, on the Wine run first: the block code points arrive
+   correctly and still render as empty boxes in a dialog, because a dialog's font is the
+   desktop's UI font and that font does not carry U+2580..U+2591.  A dialog is not the
+   grid.  The string is right, which is what these checks measure, and no CP437
+   box-drawing text should be expected to look like box drawing in one. */
+static const char kAccentRow[] = "accent \x80 row";
+static const char kAccentAbout[] =
+    "accents \x80\x81\x82 and box \xb0\xb1\xb2\xdb\xdc\xdd\xde\xdf";
+
 extern "C" const char *pmAboutText( void )
 {
-    return "tvhello on a Windows window.\n"
-           "\n"
-           "This text came from the application through pmAboutText(); the box\n"
-           "around it is the driver's, and the OK button is the window manager's.";
+    static char withAccents[ 512 ];
+
+    const char *plain =
+        "tvhello on a Windows window.\n"
+        "\n"
+        "This text came from the application through pmAboutText(); the box\n"
+        "around it is the driver's, and the OK button is the window manager's.";
+
+    if( getenv( "ATUI_ACCENT" ) == 0 )
+        return plain;
+
+    /* Built rather than a single literal, so the sample line is the same bytes in
+       both places it is shown and cannot drift from the list box's row. */
+    strcpy( withAccents, plain );
+    strcat( withAccents, "\n\n" );
+    strcat( withAccents, kAccentAbout );
+    return withAccents;
 }
 
 /* The model list, which in the real application is the provider store with the
@@ -105,18 +144,6 @@ static const char *kModels[ 4 ] =
     };
 static int gActiveModel = 1;
 
-/* A label containing one byte above 0x7f, to be looked at.  Every control on this
- * front is fed bytes, and the question those bytes pose is which table the system
- * reads them with: the driver's own painting says CP437 by construction, because it
- * converts to UTF-16 itself and calls the W functions, but a list box filled through
- * LB_ADDSTRING is filled through an A function, and A functions work against the
- * ANSI page.  Measured on the Windows 10 target with GetACP 1252 and GetOEMCP 437:
- * the row arrived as "accent € row", which is the euro sign CP1252 makes of 0x80,
- * not the e-acute CP437 makes of it.  So a model name with a high byte would be
- * written in the user's ANSI page rather than the box's CP437, and the fix for that
- * is the driver's own conversion plus SendMessageW. */
-static const char kAccentRow[] = "accent \x80 row";
-
 extern "C" {
 
 int pmModelCount( void )
@@ -133,7 +160,7 @@ const char *pmModelLabel( int index )
 {
     if( index < 0 || index >= pmModelCount() )
         return "";
-    if( index == 1 && getenv( "ATUI_MODEL_ACCENT" ) != 0 )
+    if( index == 1 && getenv( "ATUI_ACCENT" ) != 0 )
         return kAccentRow;
     return kModels[ index ];
 }
@@ -200,9 +227,16 @@ static void noteClipboard( TStringView text )
  * the run just opened, and ATUI_DISMISS_ACTION says what that is -- `close` (the
  * default: the message the close box posts, which every dialog here treats as a
  * refusal), `ok` (the message the default button posts), or `none`, which leaves
- * the dialog alone for a click made from outside.  With ATUI_DISMISS_ROW=N it
- * selects that row before acting, the message a click on a row posts, so a list
- * dialog's accept path can be walked end to end.
+ * the dialog alone for a click made from outside.  `ok` is what this front's own
+ * dialogs see when their OK is clicked and it dismisses them; measured, it does
+ * nothing to a system MessageBox, whose procedure does not take a posted command the
+ * way a dialog built from a template does -- so use `close` with the About box, which
+ * for a one-button message box returns IDOK anyway and still measures "shown and
+ * dismissed".  With ATUI_DISMISS_ROW=N it selects that row before acting, the message
+ * a click on a row posts, so a list dialog's accept path can be walked end to end.
+ * With ATUI_READBACK=N it reads row N out of the list box when the dialog appears and
+ * writes the code points it finds (see readBackRow); reading and acting are separate,
+ * so a run can measure the control and still leave the click to somebody else.
  *
  * A modal dialog needs somebody to dismiss it and there is nobody here: without
  * this, a run that opens one never ends and so proves nothing about what happened
@@ -238,14 +272,14 @@ static void noteClipboard( TStringView text )
  * lost its dialog to exactly that race, ninety seconds in. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
-struct DismissWhat { const char *title; int ms; int row; int action; };
+struct DismissWhat { const char *title; int ms; int row; int readRow; int action; };
 
 /* How long a watch-only helper stays interested.  Generous on purpose: the thing
  * it is waiting for is somebody else, and a helper that gave up before the click
  * would report the dialog as having vanished by itself. */
 static const int kWatchMs = 5 * 60 * 1000;
 
-static DismissWhat watchWhat = { "atui - About", 3000, -1, kDismissClose };
+static DismissWhat watchWhat = { "atui - About", 3000, -1, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -260,6 +294,58 @@ static void watchNote( const char *what, int elapsed )
         fprintf( watchLog, "[%s] %6d ms: %s\n", watchWhat.title, elapsed, what );
         fflush( watchLog );
         }
+}
+
+/* What a control actually stored, written as code points.
+ *
+ * This lives on this side of the seam on purpose.  A screenshot is a claim about a
+ * font as much as about a string -- a correct conversion into a code point the
+ * dialog's font does not carry arrives as an empty box, which looks like a bug in
+ * the conversion and is not one.  Reading the row back out of the list box with
+ * LB_GETTEXT is the string itself, and it is the same read that the accessibility
+ * interface does, so the numbers here and the text a screen reader reports should
+ * agree.
+ *
+ * The read is a wide one, which is what makes it able to see the conversion this
+ * harness exists to check: the driver converts its CP437 bytes and fills the control
+ * through a W call, and the answer comes back as U+00C7 for byte 0x80 -- code page
+ * 437's C-cedilla -- where an A call would have stored whatever the machine's ANSI page
+ * makes of it, which on a CP1252 desktop is U+20AC, a euro sign.  It is done from this
+ * thread rather than from the driver because it is a measurement of the driver, and a
+ * front that reports on its own conversion is a front that can pass a test it should
+ * fail. */
+static void readBackRow( HWND dlg, int row, int elapsed )
+{
+    HWND list = FindWindowEx( dlg, 0, "LISTBOX", 0 );
+    WCHAR wide[ 64 ];
+    char piece[ 8 ];
+    char text[ 320 ];
+    int n, i;
+
+    if( list == 0 )
+        {
+        watchNote( "readback: no list box in this dialog", elapsed );
+        return;
+        }
+
+    for( i = 0; i < 64; ++i )
+        wide[ i ] = 0;
+    n = (int) SendMessageW( list, LB_GETTEXT, (WPARAM) row, (LPARAM) wide );
+    if( n == LB_ERR || n < 0 )
+        {
+        watchNote( "readback: no such row", elapsed );
+        return;
+        }
+
+    text[ 0 ] = 0;
+    for( i = 0; i + 12 < (int) sizeof( text ) && i < 32 && wide[ i ] != 0; ++i )
+        {
+        sprintf( piece, "%s%04X", i ? " " : "", (unsigned) wide[ i ] );
+        strcat( text, piece );
+        }
+    if( wide[ i ] != 0 )
+        strcat( text, " ..." );
+    watchNote( text[ 0 ] != 0 ? text : "readback: row is empty", elapsed );
 }
 
 static DWORD WINAPI dismissThread( void *argp )
@@ -277,6 +363,8 @@ static DWORD WINAPI dismissThread( void *argp )
             {
             seen = 1;
             watchNote( "dialog present", elapsed );
+            if( what.readRow >= 0 )
+                readBackRow( dlg, what.readRow, elapsed );
             }
         else if( dlg == 0 && seen )
             {
@@ -360,10 +448,12 @@ static DismissWhat dismissFromEnv( const char *title )
     const char *ms = getenv( "ATUI_DISMISS_MS" );
     const char *action = getenv( "ATUI_DISMISS_ACTION" );
     const char *row = getenv( "ATUI_DISMISS_ROW" );
+    const char *readRow = getenv( "ATUI_READBACK" );
 
     what.title = title;
     what.ms = ms != 0 ? atoi( ms ) : 3000;
     what.row = row != 0 ? atoi( row ) : -1;
+    what.readRow = readRow != 0 ? atoi( readRow ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -615,6 +705,13 @@ extern "C" int APIENTRY WinMain( HINSTANCE hInst, HINSTANCE hPrev,
     remove( "dismiss.log" );   // the dialog diary is per run: a stale one is worse
                                // than none, since it looks like this run's evidence
     say( "tvhello: starting, command line [%s]\n", lpCmd != 0 ? lpCmd : "(none)" );
+    /* The machine's two code pages, in the log next to everything else this run
+       proves, because they are the variables the text conversions are judged
+       against: the front's bytes are CP437, a control filled through an A call reads
+       them as the ANSI page, and a run that reports U+00C7 without saying which page
+       the machine has is a number without a question. */
+    say( "machine: ANSI code page %u, OEM code page %u\n",
+         (unsigned) GetACP(), (unsigned) GetOEMCP() );
     runApp();
     if( logf != 0 )
         fclose( logf );
