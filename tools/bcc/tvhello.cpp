@@ -82,6 +82,24 @@ static void say( const char *fmt, ... )
  * stub that never asks. */
 const PmDialogs *gPmDialogs = 0;
 
+/* The driver's frame, for the one thing the harness cannot ask without it: repaint
+   a window while a modal dialog owns the message loop (see pmThemeApply).
+   Declared here rather than picked up from a header, because it is a measurement
+   hook and not part of any interface this program should be depending on -- and the
+   linker is what proves the driver it was built against has it. */
+extern "C" HWND winuiFrameWindow( void );
+
+/* What a kit answer means, spelled out because the number is easy to misread.  The
+   kit fields answer "did a native dialog appear", not "did the user accept" -- see
+   gDlgShown in dialogs.cpp -- and a 0 sends the application on to draw its tvision
+   dialog for the same command.  Printing a bare 1 or 0 invites the first reading,
+   which is the wrong one, and it is the wrong one that would go unnoticed. */
+static const char *kitAnswer( int answered )
+{
+    return answered ? "the application stops here"
+                    : "the application draws its own dialog next";
+}
+
 /* Text with bytes above 0x7f, which is the interesting case on this front and the
    reason these two strings exist.  The application's text is CP437 -- what the
    tvision buffer holds -- and a Win32 control filled through an A call reads those
@@ -128,6 +146,54 @@ extern "C" const char *pmAboutText( void )
     strcat( withAccents, kAccentAbout );
     return withAccents;
 }
+
+/* The theme, which in the real application is the palette the screen is painted
+   with plus the saved setting (see pmThemeApply in src/tui/app.cpp).  All the
+   dialog under test needs is that the facts live here: it asks which one is on, and
+   it says when to change it.
+
+   Applying one repaints here as it does there, and that is a front-side question
+   worth its own measurement rather than an assumption: the kit call blocks, so the
+   repaint happens with a modal dialog on the screen and the application's own event
+   loop parked inside the call.  InvalidateRect and UpdateWindow are the shortest way
+   to ask the driver whether it still paints under those conditions, and its paint
+   counter in hardwwin.log answers.  What it does not measure is colour: the harness
+   has no palette of any size to switch, only a repaint, so a theme that actually
+   looks different is something only the atui image can confirm. */
+static int gTheme = 0;
+
+extern "C" {
+
+int pmThemeCurrent( void )
+{
+    /* ATUI_THEME_START=1 opens the run with dark already on, which is the only way
+       to tell "the dialog checked what the application said" from "the dialog
+       always checks the first box" -- and the same for the accept direction, since
+       clicking Classic from a dark start is the one transition a run that starts
+       classic cannot see. */
+    static int started = 0;
+
+    if( !started )
+        {
+        const char *start = getenv( "ATUI_THEME_START" );
+        started = 1;
+        if( start != 0 )
+            gTheme = atoi( start );
+        }
+    return gTheme;
+}
+
+void pmThemeApply( int which )
+{
+    say( "theme: applied %d [%s], was %d\n", which,
+         which == 0 ? "classic" : "dark", gTheme );
+    gTheme = which;
+    InvalidateRect( winuiFrameWindow(), 0, TRUE );
+    UpdateWindow( winuiFrameWindow() );
+    say( "theme: asked the frame to repaint, see its paint counter\n" );
+}
+
+} /* extern "C" */
 
 /* The model list, which in the real application is the provider store with the
    active model marked (see buildSwitchModelMenu_ in src/tui/app.cpp).  Here it is
@@ -272,14 +338,23 @@ static void noteClipboard( TStringView text )
  * lost its dialog to exactly that race, ninety seconds in. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
-struct DismissWhat { const char *title; int ms; int row; int readRow; int action; };
+struct DismissWhat
+    {
+    const char *title;
+    int ms;
+    int row;          // list box row to select before acting
+    int readRow;      // list box row to read back as code points when it appears
+    int radio;        // radio button to click (BM_CLICK) before acting
+    int action;
+    };
 
 /* How long a watch-only helper stays interested.  Generous on purpose: the thing
  * it is waiting for is somebody else, and a helper that gave up before the click
  * would report the dialog as having vanished by itself. */
 static const int kWatchMs = 5 * 60 * 1000;
 
-static DismissWhat watchWhat = { "atui - About", 3000, -1, -1, kDismissClose };
+static DismissWhat watchWhat =
+    { "atui - About", 3000, -1, -1, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -348,6 +423,92 @@ static void readBackRow( HWND dlg, int row, int elapsed )
     watchNote( text[ 0 ] != 0 ? text : "readback: row is empty", elapsed );
 }
 
+/* Which of a dialog's radio buttons is which, by style rather than by control
+ * number: the harness has no copy of the driver's ids, and a rig that has to be kept
+ * in step with numbers inside the unit it is testing can quietly agree with an old
+ * version of it.  BS_AUTORADIOBUTTON is 0x0009 and the button-type field is the low
+ * four bits; both are spelled out, because BC5's headers name BS_AUTORADIOBUTTON but
+ * not the mask, and inventing a mask is a quieter bug than writing the number. */
+static int isRadioButton( HWND ctl )
+{
+    return ((int) GetWindowLong( ctl, GWL_STYLE ) & 0x000f) == 0x0009;
+}
+
+/* The n-th radio button, counted in the order the template lists them, which is the
+ * order the user sees them. */
+static HWND nthRadioButton( HWND dlg, int n )
+{
+    HWND ctl = 0;
+    int seen = 0;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "BUTTON", 0 );
+        if( ctl == 0 )
+            return 0;
+        if( isRadioButton( ctl ) )
+            {
+            if( seen == n )
+                return ctl;
+            ++seen;
+            }
+        }
+}
+
+/* Click a radio button, and record what the group says afterwards.
+ *
+ * BM_CLICK rather than BM_SETCHECK, because it is what a click is: the button sends
+ * its parent BN_CLICKED and the dialog manager performs the either/or, so the group's
+ * exclusivity is exercised instead of stepped around.  Reading both back is the
+ * measurement worth having -- a group that reports two checked boxes has its buttons
+ * in two groups, which is the mistake the WS_GROUP marks in dialogs.rc exist to stop,
+ * and a template edit that drops one would otherwise show up as a theme that can be
+ * set to two things at once. */
+static void clickRadio( HWND dlg, int which, int elapsed )
+{
+    char piece[ 24 ];
+    char text[ 200 ];
+    WCHAR label[ 32 ];
+    HWND radio = nthRadioButton( dlg, which );
+    HWND scan = 0;
+    int i;
+
+    if( radio == 0 )
+        {
+        watchNote( "radio: no such radio button in this dialog", elapsed );
+        return;
+        }
+
+    /* Named by its own caption rather than by an index a reader has to look up:
+     * "which one did it click" should be answerable from this line alone. */
+    for( i = 0; i < 32; ++i )
+        label[ i ] = 0;
+    GetWindowTextW( radio, label, 31 );
+    text[ 0 ] = 0;
+    for( i = 0; i + 16 < (int) sizeof( text ) && i < 16 && label[ i ] != 0; ++i )
+        {
+        sprintf( piece, "%s%04X", i ? " " : "", (unsigned) label[ i ] );
+        strcat( text, piece );
+        }
+    strcat( text, " clicked" );
+    watchNote( text, elapsed );
+
+    SendMessage( radio, BM_CLICK, 0, 0 );
+
+    text[ 0 ] = 0;
+    for( i = 0; i < 4; ++i )
+        {
+        scan = nthRadioButton( dlg, i );
+        if( scan == 0 )
+            break;
+        sprintf( piece, "%s%d=%s", i ? " " : "group: ", i,
+                 (int) SendMessage( scan, BM_GETCHECK, 0, 0 ) == BST_CHECKED
+                     ? "checked" : "clear" );
+        strcat( text, piece );
+        }
+    watchNote( text, elapsed );
+}
+
 static DWORD WINAPI dismissThread( void *argp )
 {
     const DismissWhat what = *(DismissWhat *) argp;
@@ -375,6 +536,8 @@ static DWORD WINAPI dismissThread( void *argp )
 
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
+            if( what.radio >= 0 )
+                clickRadio( dlg, what.radio, elapsed );
             if( what.row >= 0 )
                 {
                 /* The list box is found by its window class rather than by its
@@ -449,11 +612,13 @@ static DismissWhat dismissFromEnv( const char *title )
     const char *action = getenv( "ATUI_DISMISS_ACTION" );
     const char *row = getenv( "ATUI_DISMISS_ROW" );
     const char *readRow = getenv( "ATUI_READBACK" );
+    const char *radio = getenv( "ATUI_DISMISS_RADIO" );
 
     what.title = title;
     what.ms = ms != 0 ? atoi( ms ) : 3000;
     what.row = row != 0 ? atoi( row ) : -1;
     what.readRow = readRow != 0 ? atoi( readRow ) : -1;
+    what.radio = radio != 0 ? atoi( radio ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -530,8 +695,31 @@ static void runApp()
             dismissDialogLater( dismissFromEnv( "atui - About" ) );
             unsigned long before = GetTickCount();
             int answered = gPmDialogs->about();
-            say( "kit: about() answered %d after %lu ms\n", answered,
-                 (unsigned long) (GetTickCount() - before) );
+            say( "kit: about() answered %d (%s) after %lu ms\n", answered,
+                 kitAnswer( answered ), (unsigned long) (GetTickCount() - before) );
+            }
+        }
+
+    /* ATUI_THEME asks for the native theme picker, and it is the first dialog here
+     * that changes something the application owns: the radio that is checked on the
+     * way in is pmThemeCurrent() and OK is pmThemeApply(), so the log says which one
+     * was on before and which after, the driver's log says whether the frame
+     * repainted while the box was still up, and a Cancel run is the proof that
+     * refusing does neither. */
+    if( getenv( "ATUI_THEME" ) != 0 )
+        {
+        say( "kit: theme=%s, current %d [%s]\n",
+             gPmDialogs != 0 && gPmDialogs->theme != 0 ? "yes" : "no",
+             pmThemeCurrent(), pmThemeCurrent() == 0 ? "classic" : "dark" );
+        if( gPmDialogs != 0 && gPmDialogs->theme != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Theme" ) );
+            unsigned long before = GetTickCount();
+            int answered = gPmDialogs->theme();
+            say( "kit: theme() answered %d (%s) after %lu ms, current now %d [%s]\n",
+                 answered, kitAnswer( answered ),
+                 (unsigned long) (GetTickCount() - before),
+                 pmThemeCurrent(), pmThemeCurrent() == 0 ? "classic" : "dark" );
             }
         }
 
