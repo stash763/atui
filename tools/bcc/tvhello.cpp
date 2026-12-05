@@ -500,6 +500,200 @@ void pmUndoDiscard( int index, char *msg, int msgLen )
     --gUndoCount;
 }
 
+/* ------------------------------------------------------------ prompts -----
+ *
+ * The instruction file this dialog reads, kept as real bytes in a real file in the
+ * run's directory.  A file rather than a table in this program, and that is the whole
+ * point of the dialog: pmPromptsView() promises to report what the file holds at the
+ * moment it is called, and the only honest way to measure a front that keeps that
+ * promise is to let something else change the file while the dialog is up.  So the
+ * file is seeded by ATUI_PROMPT_LINES, ATUI_PROMPT_TOUCH appends a line at that many
+ * milliseconds into a run to stand for an editor saving, and "Edit in editor..." runs
+ * ATUI_PROMPT_EDITOR through system() exactly as the application's own
+ * openPromptsEditor() does.
+ *
+ * One seeded line is longer than the kit's preview field, so what reaches the dialog
+ * is a fitted line and the dialog's width measurement is made on the text a real
+ * prompt file would produce rather than on a line chosen to fit. */
+static const char *kPromptLines[] =
+    {
+    "When you change a file, say which file it was and why in one line.",
+    "Prefer the smallest edit that fixes the bug over the one that reads better.",
+    "Do not add a dependency without asking first, and do not remove one just to make a build pass, because a build that passes for the wrong reason is the more expensive of the two failures.",
+    "Run the tests you are told to run, and only those.",
+    "If a command fails twice, stop and say what you learned from it.",
+    "Keep answers short unless somebody asked for a long one.",
+    "Never push without a person saying to push.",
+    "A file you have not read is a file you must not edit.",
+    "Report the version of any tool you ran, in the same message.",
+    "When a test disagrees with a comment, believe the test."
+    };
+static const int kPromptLineCount = (int) ( sizeof( kPromptLines )
+                                            / sizeof( kPromptLines[ 0 ] ) );
+
+/* The kit says the preview rows arrive "already fitted to the dialog's width", and
+ * the application fits them at 119.  Fitting here too is the honest copy: a harness
+ * that handed over an unfitted 190-character line would be measuring the front's
+ * reaction to a state the application never produces. */
+static const int kPromptFit = 119;
+
+static int gPromptBrief = -1;         // the setting, not the file's: OK writes this
+
+static const char *promptFileName( void )
+{
+    const char *name = getenv( "ATUI_PROMPT_FILE" );
+
+    return name != 0 ? name : "prompts.txt";
+}
+
+static const char *promptEditorName( void )
+{
+    const char *name = getenv( "ATUI_PROMPT_EDITOR" );
+
+    return name != 0 ? name : "notepad";
+}
+
+static void promptFullPath( char *out, int maxBytes )
+{
+    char *full = _fullpath( out, promptFileName(), maxBytes );
+
+    if( full == 0 )
+        {
+        strncpy( out, promptFileName(), maxBytes - 1 );
+        out[ maxBytes - 1 ] = '\0';
+        }
+}
+
+static void copyPromptField( char *dst, int maxBytes, const char *src )
+{
+    strncpy( dst, src, maxBytes - 1 );
+    dst[ maxBytes - 1 ] = '\0';
+}
+
+static void promptsFileWrite( int lines )
+{
+    FILE *f = fopen( promptFileName(), "wb" );
+    int i;
+
+    if( f == 0 )
+        {
+        say( "prompts: could not create the seeded file %s\n", promptFileName() );
+        return;
+        }
+    if( lines < 0 )
+        lines = 0;
+    if( lines > kPromptLineCount )
+        lines = kPromptLineCount;
+    for( i = 0; i < lines; ++i )
+        fprintf( f, "%s\n", kPromptLines[ i ] );
+    fclose( f );
+}
+
+/* An editor saving while the dialog is open, which is the state the Reload button
+ * exists for and the state a dialog that cached its view would get wrong. */
+static void promptsFileAppend( const char *line )
+{
+    FILE *f = fopen( promptFileName(), "ab" );
+
+    if( f == 0 )
+        return;
+    fprintf( f, "%s\n", line );
+    fclose( f );
+}
+
+void pmPromptsView( PmPromptsView *out )
+{
+    FILE *f;
+    char line[ 256 ];
+    int n = 0;
+
+    if( out == 0 )
+        return;
+
+    out->hostBrief = 0;
+    out->lineCount = 0;
+    out->filePath[ 0 ] = '\0';
+    out->editorName[ 0 ] = '\0';
+    out->preview[ 0 ][ 0 ] = '\0';
+    out->preview[ 1 ][ 0 ] = '\0';
+    out->preview[ 2 ][ 0 ] = '\0';
+
+    /* Opened, read and closed on every call: a view built from a cached copy would
+     * make Reload a repaint and this whole rig would pass. */
+    f = fopen( promptFileName(), "rb" );
+    if( f != 0 )
+        {
+        while( fgets( line, (int) sizeof( line ), f ) != 0 )
+            {
+            int len = (int) strlen( line );
+
+            while( len > 0 && (line[ len - 1 ] == '\n' || line[ len - 1 ] == '\r') )
+                line[ --len ] = '\0';
+            if( n < 3 )
+                {
+                /* fitPreviewLine()'s rule, mark and all: cut to width-1 and put a
+                 * tilde where the cut was.  Cloning the application's marker matters
+                 * here more than most, because the mark sits at the end of the line
+                 * this dialog cannot show whole -- a harness that handed over a
+                 * tidier line would be hiding the bug this row is looking for. */
+                if( len > kPromptFit )
+                    {
+                    line[ kPromptFit - 1 ] = '~';
+                    line[ kPromptFit ] = '\0';
+                    }
+                copyPromptField( out->preview[ n ],
+                                 (int) sizeof( out->preview[ n ] ), line );
+                }
+            ++n;
+            }
+        fclose( f );
+        }
+
+    out->lineCount = n;
+    promptFullPath( out->filePath, (int) sizeof( out->filePath ) );
+    copyPromptField( out->editorName, (int) sizeof( out->editorName),
+                     promptEditorName() );
+    /* The stored setting, defaulted on first sight so that a run which never opens
+     * the dialog cannot be confused by a value this program wrote earlier. */
+    if( gPromptBrief < 0 )
+        gPromptBrief = getenv( "ATUI_PROMPT_BRIEF" ) != 0
+                           ? atoi( getenv( "ATUI_PROMPT_BRIEF" ) ) : 1;
+    out->hostBrief = gPromptBrief;
+
+    say( "prompts: view taken, %d line(s), brief %d, file [%s]\n",
+         out->lineCount, out->hostBrief, out->filePath );
+}
+
+void pmPromptsEdit( void )
+{
+    char path[ 260 ];
+    char cmd[ 512 ];
+    int rc;
+
+    promptFullPath( path, (int) sizeof( path ) );
+    /* The application's own shape: editor, a space, the quoted path, through
+     * system().  Which is to say through cmd, which waits for a console program and
+     * not for a GUI one -- so this is where the dialog's two very different editors
+     * part company, and the return value is the only evidence of which one this was. */
+    sprintf( cmd, "%s \"%s\"", promptEditorName(), path );
+    say( "prompts: starting the editor [%s]\n", cmd );
+    rc = system( cmd );
+    say( "prompts: the editor command returned %d\n", rc );
+}
+
+void pmPromptsOk( int hostBrief )
+{
+    PmPromptsView after;
+
+    pmPromptsView( &after );
+    /* Both halves of the promise: the checkbox is taken, and the file is left where
+     * it was.  The line count is re-read from the file rather than remembered, which
+     * is the only way this line could show that no save happened here. */
+    say( "prompts: OK applied brief %d; file still %d line(s)\n",
+         hostBrief, after.lineCount );
+    gPromptBrief = hostBrief;
+}
+
 } /* extern "C" */
 
 class TvHello : public TApplication
@@ -593,8 +787,12 @@ static void noteClipboard( TStringView text )
  * the front's outbound conversion substitutes and says so -- and because a shell is
  * then not part of what the test depends on.  ATUI_PUSH presses the n-th push button
  * and ATUI_ANSWER=yes|no answers the question box that a verb asks, which is the only
- * way to reach the second modal layer from outside.  All of them address controls by
- * class and style, never by the driver's ids. */
+ * way to reach the second modal layer from outside.  ATUI_CLICK_CHECK ticks the n-th
+ * checkbox, which is how a run shows that OK applies what the control says rather than
+ * what the file said.  ATUI_PROMPT_TOUCH appends a line to the instruction file at
+ * that many milliseconds into a run, standing for an editor saving while the dialog is
+ * open -- the state the Reload button exists to notice.  All of them address controls
+ * by class and style, never by the driver's ids. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
 struct DismissWhat
@@ -611,6 +809,8 @@ struct DismissWhat
     int ask;          // question box after a push: 1 answers Yes, 0 answers No, -1 none
     int note;         // non-zero: write out the dialog's static texts before closing
     int tab;          // >= 0: write the controls' tab stops, after posting this many Tabs
+    int check;        // checkbox to tick (posted BM_CLICK), -1 for none
+    int touch;        // >= 0: append a line to the instruction file at this many ms
     int action;
     };
 
@@ -620,7 +820,8 @@ struct DismissWhat
 static const int kWatchMs = 5 * 60 * 1000;
 
 static DismissWhat watchWhat =
-    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, kDismissClose };
+    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, -1, -1,
+      kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -955,6 +1156,62 @@ static void clickPushButton( HWND dlg, int which, int elapsed )
     PostMessage( ctl, BM_CLICK, 0, 0 );
 }
 
+/* Which of a dialog's checkboxes is which, by style rather than by control number,
+ * for the reason given above the radio-button finder two screens up. */
+static HWND nthCheckBox( HWND dlg, int n )
+{
+    HWND ctl = 0;
+    int seen = 0;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "BUTTON", 0 );
+        if( ctl == 0 )
+            return 0;
+        if( ((int) GetWindowLong( ctl, GWL_STYLE ) & 0x000f) == 0x0003 )
+            {
+            if( seen == n )
+                return ctl;
+            ++seen;
+            }
+        }
+}
+
+/* Tick a checkbox the way a pointer does -- one BM_CLICK, which flips it -- and write
+ * down what it said before and after, read from the control rather than from the
+ * driver.
+ *
+ * This exists for one question, and it is the question this dialog is built around:
+ * does OK apply the state of the checkbox, or the state of the file the dialog was
+ * opened from?  A run that opens the dialog and accepts it cannot tell, because the
+ * two agree.  Changing the control first and accepting is the only way to make them
+ * disagree, and disagreement is what an answer means.  Posted rather than sent for the
+ * same reason as the buttons: BM_CLICK on a checkbox whose handler opened something
+ * would park this thread until that something was gone. */
+static void clickCheckBox( HWND dlg, int which, int elapsed )
+{
+    char text[ 128 ];
+    HWND ctl = nthCheckBox( dlg, which );
+
+    if( ctl == 0 )
+        {
+        watchNote( "check: no such checkbox in this dialog", elapsed );
+        return;
+        }
+
+    sprintf( text, "checkbox %d: was %s", which,
+             (int) SendMessage( ctl, BM_GETCHECK, 0, 0 ) == BST_CHECKED
+                 ? "checked" : "clear" );
+    PostMessage( ctl, BM_CLICK, 0, 0 );
+    /* Read afterwards from the queue being empty rather than from a sleep: the click
+     * was posted to this dialog's thread, so by the time a message this thread sends
+     * to the same control comes back, the click has been handled. */
+    SendMessage( dlg, WM_NULL, 0, 0 );
+    strcat( text, (int) SendMessage( ctl, BM_GETCHECK, 0, 0 ) == BST_CHECKED
+                      ? ", now checked" : ", now clear" );
+    watchNote( text, elapsed );
+}
+
 /* The question box a dialog has just asked: the second #32770, owned by the dialog
  * rather than being it.  FindWindowEx with no parent walks the top-level windows,
  * which is where both live. */
@@ -1209,6 +1466,7 @@ static DWORD WINAPI dismissThread( void *argp )
                           ? kWatchMs
                           : what.ms + 2000 + (what.ask >= 0 ? 6000 : 0);
     int seen = 0, done = 0, gone = 0;
+    int touched = 0;
     HWND lastDlg = 0;
 
     for( int elapsed = 0; elapsed < until && !done; elapsed += 50 )
@@ -1233,6 +1491,18 @@ static DWORD WINAPI dismissThread( void *argp )
         if( dlg != 0 )
             lastDlg = dlg;
 
+        /* The file changes while the dialog is up, and this is on the loop rather
+         * than at the moment of acting because that is the point: the change has to
+         * arrive before whatever the run presses next, so the press can be seen to
+         * notice it or not.  Nothing else in the run touches the file, so the dialog
+         * has no way to know about it except by reading it again. */
+        if( dlg != 0 && what.touch >= 0 && !touched && elapsed >= what.touch )
+            {
+            touched = 1;
+            promptsFileAppend( "A line an editor saved while the dialog was open." );
+            watchNote( "the instruction file gained a line from outside", elapsed );
+            }
+
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
             if( what.clear >= 0 )
@@ -1241,6 +1511,8 @@ static DWORD WINAPI dismissThread( void *argp )
                 typeInto( dlg, what.typeField, what.type, elapsed );
             if( what.radio >= 0 )
                 clickRadio( dlg, what.radio, elapsed );
+            if( what.check >= 0 )
+                clickCheckBox( dlg, what.check, elapsed );
             if( what.row >= 0 )
                 {
                 /* The list box is found by its window class rather than by its
@@ -1361,6 +1633,10 @@ static DismissWhat dismissFromEnv( const char *title )
              : strcmp( answer, "no" ) == 0 ? 0 : -1;
     what.note = getenv( "ATUI_NOTE" ) != 0 ? 1 : 0;
     what.tab = getenv( "ATUI_TAB" ) != 0 ? atoi( getenv( "ATUI_TAB" ) ) : -1;
+    what.check = getenv( "ATUI_CLICK_CHECK" ) != 0
+                     ? atoi( getenv( "ATUI_CLICK_CHECK" ) ) : -1;
+    what.touch = getenv( "ATUI_PROMPT_TOUCH" ) != 0
+                     ? atoi( getenv( "ATUI_PROMPT_TOUCH" ) ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -1542,6 +1818,32 @@ static void runApp()
             say( "kit: undo() answered %d (%s); %d entry(ies) left, first [%s]\n",
                  answered, kitAnswer( answered ), pmUndoCount(),
                  pmUndoCount() > 0 ? pmUndoLabel( 0 ) : "(none)" );
+            }
+        }
+
+    /* The instruction file's dialog.  Seeded here rather than assumed: what this run
+     * claims is that the front read the file it was pointed at, so the file has to be
+     * something other than the front's own idea of one. */
+    if( getenv( "ATUI_PROMPTS" ) != 0 )
+        {
+        PmPromptsView view;
+        const int want = getenv( "ATUI_PROMPT_LINES" ) != 0
+                             ? atoi( getenv( "ATUI_PROMPT_LINES" ) ) : 3;
+
+        promptsFileWrite( want );
+        pmPromptsView( &view );
+        say( "kit: prompts=%s, seeded %d line(s), read %d\n",
+             gPmDialogs != 0 && gPmDialogs->prompts != 0 ? "yes" : "no",
+             want, view.lineCount );
+        for( int i = 0; i < 3; ++i )
+            say( "kit: preview %d [%s]\n", i, view.preview[ i ] );
+        if( gPmDialogs != 0 && gPmDialogs->prompts != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Prompts" ) );
+            const int answered = gPmDialogs->prompts();
+            pmPromptsView( &view );
+            say( "kit: prompts() answered %d (%s); brief now %d, file %d line(s)\n",
+                 answered, kitAnswer( answered ), view.hostBrief, view.lineCount );
             }
         }
 
