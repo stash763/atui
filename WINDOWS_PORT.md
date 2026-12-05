@@ -1070,8 +1070,63 @@ Gates: era sweep 246 of 246 compile clean; three Linux build directories plus th
 the windowed image builds and runs (`a34dfce1…`) with the dialog matrix green on wine;
 the OS/2 Watcom build answers rc 0, build id `ba0a`.
 
-Still to do, in order: `theme`, `settings`, `prompts`, `providers`, `undo` and `sessions`,
-one per commit. "MSVC plus the classic driver" remains its own unmeasured question.
+`theme` is the kit's third field and this front's second template: two radio buttons over
+the application's palette. `DLG_THEME` is the same four controls and the same words as
+`tools/os2/atuipm.rc`'s 901 -- "Color theme:", Classic, Dark, OK, Cancel -- and the same
+seam: `pmThemeCurrent()` says which radio is checked, `pmThemeApply()` is the whole of what
+the tvision picker's OK button did (set it, re-render in the new palette, save it), and
+nothing in between knows what a theme is. `CheckRadioButton` rather than PM's two
+`BM_SETCHECK` calls, because it settles which button the group considers selected as well
+as which ticks, and `BS_AUTORADIOBUTTON`'s either/or works on the group; `WS_GROUP` opens
+that group at the first radio and closes it at OK, since leaving the push buttons inside it
+gives a keyboard whose arrow keys walk from "Classic" into "OK".
+
+What a kit field answers is fixed by the application rather than by the front's taste, and
+it is worth stating where the code says it: every call site in `app.cpp` reads
+`if (gPmDialogs && gPmDialogs->field && gPmDialogs->field()) return;`, so non-zero means "a
+native dialog appeared, do not draw yours" and zero means "I have nothing for this". It is
+not "the user accepted". `switchModel` refused correctly before this -- a cancel answered
+1 -- but answered it with a literal, which is the wrong fact to state out loud, and the
+wrong fact stated directly is how a later edit makes it wrong for real. Both dialogs now
+answer a flag their procedure sets in `WM_INITDIALOG`, which is `pmdlg.cpp`'s `gDlgShown`
+for the same reason: a template that fails to load never reaches a procedure,
+`DialogBoxParamW` returns -1 at once, and a wrapper claiming "shown" for that would suppress
+the tvision fallback on the strength of a claim this front could not keep.
+
+Measured on the Windows 10 target with image `878e7a68…` (the committed image `3a86b554…`
+differs from it by a comment) and on wine:
+
+- refusing answers 1 with the theme unchanged -- the answer is about the dialog, and a run
+  that said 0 here would be the application drawing its own picker after a Cancel;
+- accepting what the dialog was told applies that theme: `theme: applied 0 [classic], was 0`;
+- clicking Dark from a classic start applies dark, with the group read back as
+  `0=clear 1=checked`; starting dark and clicking Classic applies classic, read back as
+  `0=checked 1=clear` -- the direction a run that starts classic cannot see, which is why
+  the harness grows `ATUI_THEME_START`;
+- the driver's log puts a full repaint *between* `dialog: theme accepted` and
+  `dialog: closed`, so the frame paints underneath its own modal dialog while the kit call
+  is still blocking the application's event loop. That is the question the harness can ask
+  and the palette cannot: it has one palette, so it measures that painting runs, not that a
+  theme looks different;
+- a UIA walk of the open dialog on the target lists the five controls with their captions,
+  ampersands stripped for display, in a window of 300x166 at 34,57.
+
+Two limits of the method belong with those numbers. The clicks
+in the measurements above are messages the controls post -- the harness's `BM_CLICK` and
+`WM_COMMAND` -- and this dialog has *not* had the real-pointer treatment `switchModel` had,
+because the target's session locked itself mid-run and every input API then answered no:
+`SetCursorPos` fails and reports the cursor at 0,0 while `LogonUI` is up, which is a clean
+way for a machine to say it is not available. And the harness's radio finding is by window
+class and style rather than by control number, since a rig that hard-codes the numbers
+inside the unit it tests can pass against a version of it it is not running.
+
+Gates: era sweep 246 of 246 compile clean; three Linux build directories plus the selftest;
+a fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build
+answers rc 0, build id `2c1d`.
+
+Still to do, in order: `settings`, `prompts`, `providers`, `undo` and `sessions`, one per
+commit, and a real click on the target for this dialog when somebody unlocks it. "MSVC plus
+the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
