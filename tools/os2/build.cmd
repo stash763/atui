@@ -63,6 +63,18 @@ rem                           the core helper it needs) with the probe and links
 rem                           them with tcpip32.lib.  `netlink` asks whether a file
 rem                           compiles; this asks whether the transport works, and
 rem                           that is a question about several files at once.
+rem      build.cmd pmlink probe_live.cpp probe_pml.exe
+rem                           the same source as `link`, linked as a PM image
+rem                           (`system os2v2_pm`) instead of a character-mode one.
+rem                           Written for one measurement: the command processor's
+rem                           promise about a child depends on the child's object
+rem                           type, so the two binaries have to differ in that and
+rem                           nothing else -- same source, same runtime, same log
+rem                           line a second.  A windowless PM program is enough and
+rem                           safer than a windowed one: the object type is what
+rem                           decides whether a spawn waits, and no window means the
+rem                           probe can run from telnet (the pmmenu probe is the
+rem                           precedent).
 rem
 rem  Why a batch file and not a command line: this target's command processor
 rem  silently discards an input line longer than about 315 characters and says
@@ -201,6 +213,7 @@ if "%1"=="pmprobe" goto pmprobe
 if "%1"=="pmmenu" goto pmmenu
 if "%1"=="pmhands" goto pmhands
 if "%1"=="pmdrive" goto pmdrive
+if "%1"=="pmlink" goto pmlink
 
 echo ================== tvision library ==================
 rem Only source/tvision, and not geninc.cpp.  This is what the Borland build in
@@ -887,6 +900,30 @@ wlink @link.rsp >> %LOG% 2>&1
 if errorlevel 1 goto one_failed
 dir pmdrive.exe
 echo [pmdrive] OK: run from telnet; read C:\atui\drive_out.txt after
+goto summary
+
+:pmlink
+rem One source, linked as a PM image: %2 is the source, %3 the executable.  The
+rem only difference from `link` is `system os2v2_pm`, which is the point -- see
+rem the measurement in probe_spawn.cpp.  No tvision.lib here: a PM probe that
+rem wants the library can ask for it, and one that does not should not carry it.
+echo [pmlink] %2 to %3
+if not exist obj\pml mkdir obj\pml
+if exist obj\pml\*.obj del obj\pml\*.obj
+%WPP% -fo=obj\pml\ %2 >> %LOG% 2>&1
+if errorlevel 1 goto one_failed
+if exist link.rsp del link.rsp
+echo system os2v2_pm > link.rsp
+echo name %3 >> link.rsp
+echo op m >> link.rsp
+echo option stack=256k >> link.rsp
+for %%f in (obj\pml\*.obj) do echo file %%f >> link.rsp
+echo library os2386.lib >> link.rsp
+echo library stubl.lib >> link.rsp
+wlink @link.rsp >> %LOG% 2>&1
+if errorlevel 1 goto one_failed
+dir %3
+echo [pmlink] OK: %3 is a PM image
 goto summary
 
 :summary
