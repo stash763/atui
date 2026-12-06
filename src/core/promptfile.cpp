@@ -116,10 +116,32 @@ bool openPromptsEditor( const std::string &path, std::string &error )
     cmd += quoteCmdArg( path );
 #endif
 
-    // system() through the platform's shell: on Unix it waits for
-    // the editor and the reload below is the whole story; on OS/2
-    // and Windows cmd starts the editor's window and returns, and
-    // the dialog's Reload button is the second half.
+    // system() through the platform's shell -- and it waits, which is
+    // worth stating because this comment used to claim the opposite for
+    // two of these platforms.  Measured: OS/2 returned after 26 seconds
+    // for a child that lived 25 (tools/os2/probe_spawn.cpp), and the
+    // Windows 10 target returned only once notepad was closed.  Unix
+    // waits too, and the reload below depends on it.
+    //
+    // So the application is inside this call for the editor's lifetime,
+    // and on a windowed front that means the dialog that made the call is
+    // frozen while the person edits.  Where the editor shares the app's
+    // own screen that is simply correct -- a text front has nowhere else
+    // to put it -- and this function stays as it is.
+    //
+    // `start <editor>` is the asynchronous form on OS/2 and on Windows,
+    // measured as returning at once with the editor still running, so a
+    // windowed front that wants its window back has a way to ask for one.
+    // It is deliberately not taken here: this function is called by fronts
+    // that want the wait and at least one that would rather not, and it has
+    // no way to tell them apart.  Wherever that distinction is made, it is
+    // not made in this line.
+    //
+    // The reload below is the Unix half of the promise and it holds: the
+    // call waited, so the bytes on disk are the ones the editor left.  The
+    // dialog's Reload button serves the other case -- an editor that kept
+    // running after the spawn -- and neither platform's default editor,
+    // e.exe or notepad.exe, is one.
     if( std::system( cmd.c_str() ) == -1 )
     {
         error = "could not start the editor (" + promptsEditor() + ")";

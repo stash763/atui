@@ -7378,3 +7378,63 @@ skipping line of their own instead of nothing -- an absent mechanism should read
 limit, not as a smaller suite. Exiting on Windows is through Alt-X, measured in `P4` (exit
 code 0, palette and screen buffer restored), and the menu's *Exit...* item posts the same
 `cmQuit` command rather than being a second way out.
+
+## 2026-12-05 -- Does `system()` wait?  The box was asked, and it says yes
+
+The prompts dialog's Edit button carries a design note. The editor is started with `system()`,
+the spawn is synchronous on Unix, and "on OS/2 and Windows cmd starts the editor's window and
+returns, and the dialog's Reload button is the second half". The Windows half of that sentence
+was measured this month on the Windows 10 target and is false. The OS/2 half had never been
+measured at all -- this file's own prompt-file entry ends with "the Edit button's live behavior
+at the box's display (window focus, any cmd flash) is the next console acceptance item" -- so
+one sentence has been speaking for two platforms and asking neither.
+
+`tools/os2/probe_spawn.cpp` asks it, and `tools/os2/probe_live.cpp` is the child built for the
+asking: it lives for N seconds, writes one line per second into its own log, and exits by
+itself. Nothing at the box has to be killed, which is what makes the run safe to leave going,
+and the two logs interleaved by timestamp are the measurement rather than any single return
+value.
+
+    system("echo control")          returned 0 after 0 second(s)     [the control]
+    system("probe_live.exe 25")     returned 0 after 26 second(s)
+        child: alive 22:05:42, one line a second, done 22:06:08
+
+So the box waits for a child that is still running, exactly as the Windows target does. And the
+case that was measured is the case that matters: `promptsEditor()` answers `e.exe` under
+`__OS2__`, and the full screen editor is a character-mode program. Edit holds the dialog for
+the editor's lifetime on OS/2 too, and the comment in `promptfile.cpp` has been rewritten to
+say what was measured instead of what was assumed.
+
+The asynchronous form exists here as well, and it is one word:
+
+    system("start /pm probe_pml.exe 25")   returned 0 after 0 second(s)
+        child: alive 22:26:31, twenty-five seconds still ahead
+
+cmd adds `SYS1806: The system cannot start the session in the foreground` in a background
+session and starts the child anyway -- recorded because anyone who reaches for `start` will see
+that message and should not read it as a failure. It is not taken here: the text-mode fronts
+want the wait, because the editor takes over the screen the app is drawn on, and
+`openPromptsEditor()` has no way to tell which front called it.
+
+Not established, and left out on purpose: whether a PM-object child is waited for. The same
+source was linked as a PM image through a new `build.cmd` mode -- `pmlink`, whose only
+difference from `link` in the recipe is `system os2v2_pm` -- and that build also waited 26
+seconds. But `exehdr` on the box prints no OS/2 object-type field for these images and the two
+headers come out identical apart from the module name, so this probe never proved it was
+running as PM. "PM children are waited for too" is not a claim this session supports.
+
+Two things are worth keeping beside the numbers. The Reload button was designed for an editor
+that keeps running after the spawn returns, and with neither platform's default editor does
+that happen -- a correct design for a case nobody's default produces. And the November console
+acceptance item is now half closed: the mechanism is measured, and what still needs eyes at the
+machine is what the display does while the call waits -- a session window for `e.exe`, focus,
+any cmd flash.
+
+Field note: `if exist` tests a path relative to the current directory, not `PATH`, so "no
+sleep.exe" from a script says nothing about a box whose PATH names six bin directories; and
+`for %f in (...) @do` is not the command processor's syntax on this box, which is how the first
+attempt at this measurement came back with SYS1079 instead of an answer.
+
+Gates: OS/2 build rc 0, build id `dd72`, with `build.cmd` carrying the new `pmlink` mode; the
+probes are compiled by their own modes, not by the tree build. The comment change in
+`src/core/promptfile.cpp` is carried through the Linux builds, the era sweep and the selftest.

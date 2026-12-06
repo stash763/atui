@@ -1320,8 +1320,12 @@ front, so it is not this dialog's bug. The fix, if the application wants one, is
 change to how the command is launched -- but that is a decision about the user's editor
 command, which the front has no business overruling, and the tvision-on-Windows front would
 still block while only this one did not. And `src/core/promptfile.cpp`'s comment saying "on
-OS/2 and Windows cmd starts the editor's window and returns" is now measured false for
-Windows and joins the comments that need correcting.
+OS/2 and Windows cmd starts the editor's window and returns" has now been asked of both
+platforms and is false on both: the OS/2 box waits as well, returning after 26 seconds for
+a child that lived 25, and its default editor `e.exe` is a character-mode program -- so the
+default Edit on either platform holds its dialog for the editor's lifetime (measured with
+`tools/os2/probe_spawn.cpp`; see `TESTING.md`, 2026-12-05). The comment has been rewritten
+to say what was measured.
 
 For the same reason there is no `File saved by the editor.` status, which is what the tvision
 dialog says and what is true on Unix, where `system()` waits and the file really is saved by
