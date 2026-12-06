@@ -1270,9 +1270,106 @@ Gates: era sweep 246 of 246 compile clean; three Linux build directories plus th
 fresh configure proves `winui/*.cpp` stays out of every target; the OS/2 Watcom build answers
 rc 0, build id `1a3e`.
 
-Still to do, in order: `prompts`, `providers` and `sessions`, one per commit, plus that
-real-pointer pass across all four dialogs. "MSVC plus the classic driver" remains its own
-unmeasured question.
+`prompts` is the fifth field of `PmDialogs` and the sixth this front answers: the instruction
+file, read rather than typed, with one checkbox to call its own. The template mirrors
+`tools/os2/atuipm.rc`'s 906 -- hint, checkbox, path, count, three preview rows, status, Edit,
+Reload, OK, Cancel -- over the same seam: `pmPromptsView()` fills the box, `pmPromptsOk()`
+takes the checkbox, `pmPromptsEdit()` launches the editor. The shape is the design rather
+than a layout: the file owns the instruction lines, so there is no edit field here and OK
+applies exactly one thing. A box that could type those lines would be a second owner of a
+file whose real editor may be sitting on it with unsaved work, and the Reload button is the
+only bridge between them.
+
+The preview rows shipped with a defect that measuring found and looking would not have. The
+application hands the front a line fitted to 119 columns and marks its own cut with a tilde
+at the end. In this dialog's font 119 characters measure 699 pixels and the row is 439 wide
+-- 578 in 377 on wine -- and a plain static wraps: it takes the overflow onto a second line,
+draws it inside its own 9-unit height, and shows neither. So the mark that says "this line
+continues" lives on the line that never appears, and every long prompt renders as a sentence
+cut in half that looks complete. `SS_ENDELLIPSIS` on the three preview rows and on the count
+row, and `SS_PATHELLIPSIS` on the path -- one L, which is what every Windows header has
+always spelled it, whatever the documentation says -- make the control say what it did, at
+the width the control actually has:
+
+- wine, screenshot: `| Do not add a dependency without asking first, and do not remove one
+  just to...`, cut at a word, ellipsis drawn;
+- target, style read off the live window: `widest text 699 px in 439 px of control 1466,
+  cut short with an ellipsis`. The screen itself could not be captured, because the session
+  has stayed locked, so the target evidence for the drawing is the style and the numbers
+  rather than pixels;
+- both hosts: reading the control back gives the whole fitted line, tilde and all.
+  `SS_ENDELLIPSIS` changes the painting and not the string, which is the right split -- a
+  screen reader still reads the entire line the application fitted.
+
+The instrument reports the widest of the six file-derived controls, measured in that
+control's own font through `GetTextExtentPoint32W`, with the style read from the window
+rather than trusted from the template. Two numbers, because 699 px of text means nothing
+without 439 px of control beside it.
+
+The second finding is a belief I wrote into the file backwards and the target corrected. What
+I had commented, plausibly and without measuring, was that `cmd` returns as soon as an
+application with its own window is up -- notepad arrives, the dialog stays usable, Reload is
+the user saying when. On the target, `system("notepad <path>")` had not returned seven
+seconds later with notepad alive, and returned the moment notepad was stopped (with −1, as it
+was killed). A command started this way waits for its application whether or not that
+application has a window, so the modal dialog and the disabled frame beneath it are frozen
+for the editor's lifetime. A form that does not wait exists and was measured in the same
+session: `start notepad` returned 0 with notepad still running. Three things follow. It is
+the application's shared `openPromptsEditor()` making the call, identically for every Windows
+front, so it is not this dialog's bug. The fix, if the application wants one, is a one-word
+change to how the command is launched -- but that is a decision about the user's editor
+command, which the front has no business overruling, and the tvision-on-Windows front would
+still block while only this one did not. And `src/core/promptfile.cpp`'s comment saying "on
+OS/2 and Windows cmd starts the editor's window and returns" is now measured false for
+Windows and joins the comments that need correcting.
+
+For the same reason there is no `File saved by the editor.` status, which is what the tvision
+dialog says and what is true on Unix, where `system()` waits and the file really is saved by
+the time it returns. What a return means here depends on a line of someone's configuration,
+and a status line the reader has to disbelieve unless they know the configuration is worse
+than no status line. The front says only that it started something and which button notices
+when it has saved.
+
+Measured on the Windows 10 target with image `d5597be1…` and on wine against the same code,
+the two sets agreeing line for line:
+
+- refusing answers 1 and applies nothing;
+- accepting as shown applies brief 1 and leaves the file alone -- `pmPromptsOk` re-reads
+  the file so that it can honestly say the count is unchanged;
+- brief starting clear applies 0;
+- ticking the checkbox and accepting applies 0 from a view that said 1. This is the run
+  that matters: opening the dialog and accepting it cannot distinguish "OK listens to the
+  control" from "OK listens to the file", because the two agree. Making them disagree is
+  the only test, and it needed a harness that can post `BM_CLICK` at a checkbox;
+- an empty file gives three rows of `(empty -- nothing extra rides the request)` and a
+  count line that offers Edit as the way to create the file;
+- ten lines give three previews and the overflow above;
+- a file that grows by one line while the dialog is open is still shown as `3 lines.` --
+  and the log carries both truths at once, the front's stale view (`accepted, brief 1, file
+  still 3 line(s)`) and the file's real state (`file still 4 line(s)`), which is the
+  divergence Reload exists to close;
+- after Reload the driver's own refill says `4 line(s)`, the status says `Reloaded from the
+  file.`, and the kit's answer still reports 4. A Reload that merely repainted would have
+  logged 3 twice;
+- the keyboard survey reads 5 of 12 controls reachable: the checkbox and the four buttons,
+  with the seven statics correctly out.
+
+Three limits on the method, since one of them is a coupling rather than a caveat. The clicks,
+ticks and key messages are still messages, not pointers -- the target's session has stayed
+locked through the whole of this kit, so all six dialogs owe one real-pointer pass. The
+harness clones `fitPreviewLine()`'s rule, tilde included, to hand the dialog the bytes the
+application would hand it; that is a real dependency between the rig and the application, and
+if the fitting changes the copy has to change with it or the front is being measured against
+text nobody produces. And wine stands in for the console here as it does elsewhere: it agreed
+with the target on every one of these, which is worth something and is not the target.
+
+Gates: era sweep 246 of 246 compile clean; three Linux directories plus the selftest; a fresh
+configure keeps `winui/*.cpp` out of every target; the OS/2 Watcom build answers rc 0, build
+id `5ddc`.
+
+Still to do, in order: `providers`, the biggest form in the kit, and `sessions` with its
+driver-side `sessionsMenuChanged` hook, one per commit, plus that real-pointer pass across
+the six dialogs. "MSVC plus the classic driver" remains its own unmeasured question.
 
 ## Open questions
 
