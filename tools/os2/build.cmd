@@ -143,6 +143,23 @@ rem no comment syntax -- a '#' at the start of a line is taken for a file name
 rem and the compile dies with "unable to open '#'" (measured).  So the notes
 rem about its contents live here instead.
 rem
+rem Two of its lines are atui's rather than tvision's:
+rem
+rem   -i=third_party\utfcpp\include
+rem                  the vendored UTF-8 library (that directory's README says why it
+rem                  is vendored and what the patch is).  One directory is enough
+rem                  here, where bc5 needs the subdirectory too: Watcom does search
+rem                  the directory of the header doing the including, so
+rem                  utf8/checked.h finds "core.h" by itself (measured, with the
+rem                  library mirrored to c:\atui\utp).
+rem   -DUTF_CPP_ERA_STD=1
+rem                  the era face of that library, which Watcom needs: without it
+rem                  every compile that touches it dies on two "overloaded function
+rem                  is ambiguous" errors for utf8::internal::append (measured).  It
+rem                  is a define in a build file rather than a test of __WATCOMC__
+rem                  inside the library because a vendored library should not know
+rem                  who is compiling it, and the same one line covers Borland.
+rem
 rem The include paths mirror tv_add_private_includes() in
 rem tvision/CMakeLists.txt, which is how tvision's own sources are compiled:
 rem

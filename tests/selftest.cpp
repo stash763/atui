@@ -1194,6 +1194,67 @@ int test_net_json_escapes()
         return -4;
     return 0;
 }
+
+// The UTF-8 floor under jsonEscape().  Every case here is a byte string that was
+// measured going onto the wire and getting the whole request refused with
+//     500 ... invalid string: ill-formed UTF-8 byte
+// -- the café of the bug report, a CP850 terminal's box drawing, a truncated
+// sequence, an overlong one, a surrogate, a five-byte lead.  The expected outputs
+// are utfcpp's, byte for byte, and they are the same outputs the digest reports on
+// Borland 5.02 and Open Watcom 1.9 (third_party/utfcpp/README.md), which is what
+// makes it safe for the repair to be one code path on every target.
+//
+// The valid cases are the ones that matter most: a floor that ate correct UTF-8
+// would be a worse bug than the one it fixes, and they are 99.99% of what this
+// program encodes.
+int test_net_json_utf8_floor()
+{
+    // Unchanged: ASCII, and every length of valid multi-byte sequence, including
+    // the replacement character arriving under its own steam.
+    if( atui::net::jsonEscape( "hello world" ) != "hello world" )
+        return -1;
+    if( atui::net::jsonEscape( "caf\xC3\xA9" ) != "caf\xC3\xA9" )
+        return -2;
+    if( atui::net::jsonEscape( "\xE2\x82\xAC" ) != "\xE2\x82\xAC" )
+        return -3;
+    if( atui::net::jsonEscape( "\xF0\x9F\x98\x80" ) != "\xF0\x9F\x98\x80" )
+        return -4;
+    if( atui::net::jsonEscape( "a\xEF\xBF\xBD" "b" ) != "a\xEF\xBF\xBD" "b" )
+        return -5;
+
+    // Repaired: one U+FFFD per ill-formed sequence, and nothing else touched.
+    if( atui::net::jsonEscape( "caf\xE9" ) != "caf\xEF\xBF\xBD" )
+        return -6;
+    // b0 is a continuation byte with nothing before it; c4 b0 after it is a valid
+    // U+0130, so exactly one replacement and the rest passes through.  (A floor is a
+    // floor and not a code-page converter: this is what a CP850 screenful becomes
+    // when it arrives as itself, and it is not all of it that needs repairing.)
+    if( atui::net::jsonEscape( "\xB0\xC4\xB0" ) != "\xEF\xBF\xBD\xC4\xB0" )
+        return -7;
+    if( atui::net::jsonEscape( "a\xE2\x82" ) != "a\xEF\xBF\xBD" )
+        return -8;
+    if( atui::net::jsonEscape( "\xC0\x80" ) != "\xEF\xBF\xBD" )
+        return -9;
+    if( atui::net::jsonEscape( "\xED\xA0\x80" ) != "\xEF\xBF\xBD" )
+        return -10;
+    if( atui::net::jsonEscape( "\x80" ) != "\xEF\xBF\xBD" )
+        return -11;
+    // After an F8 no UTF-8 sequence can start, so each of the five bytes is its own
+    // ill-formed one.
+    if( atui::net::jsonEscape( "\xF8\x88\x80\x80\x80" )
+        != "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD" )
+        return -12;
+
+    // Together with the escaping rather than beside it: the control character
+    // becomes \u001b (see 0bbfc57) and the ill-formed byte becomes U+FFFD, and
+    // neither job interferes with the other.
+    if( atui::net::jsonEscape( "caf\xE9\x1B" ) != "caf\xEF\xBF\xBD\\u001b" )
+        return -13;
+    if( atui::net::jsonEscape( "say \"hi\"\nn\t\xE9" )
+        != "say \\\"hi\\\"\\nn\\t\xEF\xBF\xBD" )
+        return -14;
+    return 0;
+}
 #endif // ATUI_HAVE_NETWORK
 
 int test_time_tool()
@@ -3606,6 +3667,7 @@ void init()
     register_test( "tool: call frags split", &test_tool_call_frags_split );
     register_test( "tool: args with braces", &test_tool_call_args_with_braces );
     register_test( "net: json escapes", &test_net_json_escapes );
+    register_test( "net: json utf8 floor", &test_net_json_utf8_floor );
     // The transport first (tests/http_test.cpp): the request, the response, the
     // failures. Everything below is built on it.
     init_http_transport_tests();

@@ -4,8 +4,12 @@
 #include "core/jsonstr.h"     // decodeJsonString: the one string decoder
 
 #include <cstddef>
-#include <cstdlib>            // std::strtol
+#include <cstdio>             // std::fprintf, std::fflush: this file names std::
+#include <cstdlib>            // std::strtol, std::getenv
 #include <cstring>
+#include <stdio.h>            // stderr, for the ATUI_HTTP_DEBUG note below
+
+#include <utf8.h>             // third_party/utfcpp: the UTF-8 floor, and why it is vendored
 
 namespace atui {
 namespace net {
@@ -155,6 +159,139 @@ std::string deltaStr( const std::string &json, const char *key )
     return decodeString( json, vp, de );
 }
 
+// ---------------------------------------------------------------------------
+// The UTF-8 floor.
+//
+// This exists because of a measurement, not a theory.  A request body carrying one
+// ill-formed UTF-8 sequence in one string is answered by a real llama.cpp endpoint
+// with
+//
+//     500 {"message":"[json.exception.parse_error.101] Parse error at line 1 column
+//          62: invalid string: ill-formed UTF-8 byte; last read:
+//          '\"Meeting notes for the caf\xe9.'"}
+//
+// -- the entire request refused over three bytes in one string of it, and every
+// layer above then reporting a server error, which is true and useless: what
+// happened is that this program encoded something JSON cannot hold.  RFC 8259 8.1
+// leaves a JSON text no encoding but UTF-8, UTF-16 or UTF-32 and gives no escape
+// hatch for a byte sequence that is none of them, so a program whose strings can
+// arrive from a CP850 terminal, a DOS tool's output or a truncated read has to
+// settle that question before the encoder, not after the server.
+//
+// It settles it to U+FFFD, REPLACEMENT CHARACTER: what UTF-8 reserves for a
+// sequence that is not well formed, what JSON allows, and what utfcpp's repair
+// emits -- one per ill-formed sequence, valid sequences untouched, including a
+// U+FFFD that arrived legitimately, which passes through as itself.
+//
+// jsonEscape() below is the choke point this is worth doing at: every string in
+// every request body is escaped by it (oai_body.cpp builds the bodies and escapes
+// nothing itself), and the bytes it can rewrite are all ASCII, so a string that
+// leaves this function is well-formed UTF-8 whatever produced it.  See also the
+// comment in the control-character case below: 0x1B is the sibling bug, same
+// encoder, same shape of failure, caught in 0bbfc57.
+//
+// The helpers live in this file's one anonymous namespace rather than in a second
+// one of their own, because Borland 5.02 answers "Multiple declaration for
+// 'atui::net::<unnamedNS>'" for a second unnamed namespace in the same enclosing
+// one -- which C++98 permits and no other compiler here objects to, and which is
+// why the rest of src/ has exactly one per file (measured: this file was the only
+// one in the tree with two, and it was this change that put the second there).
+
+// What utf8::replace_invalid writes through: an output iterator that appends one
+// byte to a std::string.
+//
+// Written out instead of using std::back_insert_iterator for two reasons.  Borland
+// cannot compile that iterator over std::string at all -- its basic_string has no
+// push_back, and its <iterator> fails inside itself when the instantiation is
+// attempted -- and where a library offers two shapes, atui uses the one that exists
+// on every target, so the repair is one code path in the program rather than one
+// per toolchain.  That it costs nothing in behaviour is not assumed: the digest in
+// third_party/utfcpp/README.md compares this appender's output against the
+// convenience form's on 17 million inputs, on four g++ configurations and on
+// Borland 5.02 and Open Watcom 1.9.
+class ByteAppender
+{
+public:
+    explicit ByteAppender( std::string &s ) : s_( &s ) {}
+    ByteAppender &operator*()       { return *this; }
+    ByteAppender &operator++()      { return *this; }
+    ByteAppender  operator++( int ) { return *this; }
+    ByteAppender &operator=( unsigned char c ) { *s_ += static_cast< char >( c ); return *this; }
+
+private:
+    std::string *s_;
+};
+
+// How many U+FFFD a string contains, counted as the byte triple EF BF BD.  The scan
+// cannot double-count: a second match beginning inside the first would need the
+// byte after EF to be EF, and it is BF.
+unsigned long countReplacements( const std::string &s )
+{
+    unsigned long n = 0;
+    for( size_t i = 0; i + 3 <= s.size(); ++i )
+    {
+        if( static_cast< unsigned char >( s[i] )      == 0xef
+         && static_cast< unsigned char >( s[i + 1] )  == 0xbf
+         && static_cast< unsigned char >( s[i + 2] )  == 0xbd )
+            ++n;
+    }
+    return n;
+}
+
+// The floor: `s` back when it is already well-formed UTF-8, and a repaired copy
+// when it is not.  `replaced` comes back as the number of sequences that were not
+// well formed -- 0 in the usual case, where the only cost is the one pass to look.
+//
+// The count is utfcpp's own answer, not a second opinion: its repair passes a valid
+// sequence through byte for byte and emits exactly one U+FFFD per ill-formed one,
+// so the number it introduced is the difference between how many the result holds
+// and how many the input already held.  Clamped at zero because a negative count
+// would be a bug in this file, and a wrapped one would be a bug that reports a
+// hundred million.
+std::string utf8Floor( const std::string &s, long &replaced, size_t &firstBad )
+{
+    replaced = 0;
+    firstBad = std::string::npos;
+
+    // find_invalid rather than is_valid: it costs the same single pass and it
+    // answers both questions, and the second one -- where -- is the difference
+    // between a debug line someone can act on and one that only says "bad".
+    const std::string::const_iterator bad = utf8::find_invalid( s.begin(), s.end() );
+    if( bad == s.end() )
+        return s;
+
+    firstBad = static_cast< size_t >( bad - s.begin() );
+    std::string fixed;
+    fixed.reserve( s.size() + 8 );
+    utf8::replace_invalid( s.begin(), s.end(), ByteAppender( fixed ) );
+
+    const long already = static_cast< long >( countReplacements( s ) );
+    const long now     = static_cast< long >( countReplacements( fixed ) );
+    replaced = ( now > already ) ? now - already : 0;
+    return fixed;
+}
+
+// One line, on the same switch as http.cpp's request dump, and for whoever is
+// reading that dump rather than for the screen: a person watching a transcript does
+// not need to know that a tool's output contained a byte their terminal
+// mis-decoded, and a person debugging why a provider called one request malformed
+// needs the number next to the request that carried it.  Nothing about the floor is
+// reported anywhere else, deliberately -- the repair is not an error, it is what a
+// program that speaks UTF-8 on the wire does with input that is not.
+void reportUtf8Floor( const std::string &s, size_t firstBad, long replaced )
+{
+    const char *on = std::getenv( "ATUI_HTTP_DEBUG" );
+    if( !on || !*on || *on == '0' )
+        return;
+    std::fprintf( stderr,
+                  "[http utf8] %ld ill-formed UTF-8 sequence(s) replaced with U+FFFD"
+                  " in a %lu-byte string, first at offset %lu\n",
+                  replaced,
+                  static_cast< unsigned long >( s.size() ),
+                  static_cast< unsigned long >( firstBad ) );
+    std::fflush( stderr );
+}
+
 } // anonymous namespace
 
 std::string jsonEscape( const std::string &s )
@@ -198,7 +335,16 @@ std::string jsonEscape( const std::string &s )
                 break;
         }
     }
-    return out;
+
+    // And the floor.  The escaping above cannot have introduced anything a UTF-8
+    // decoder objects to -- it rewrites control characters, '"' and '\\', all ASCII
+    // -- so what is ill-formed here came in that way, and this is where it stops.
+    long replaced = 0;
+    size_t firstBad = 0;
+    const std::string wellFormed = utf8Floor( out, replaced, firstBad );
+    if( replaced > 0 )
+        reportUtf8Floor( out, firstBad, replaced );
+    return wellFormed;
 }
 
 std::vector<std::string> modelIds( const std::string &json )

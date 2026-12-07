@@ -32,6 +32,9 @@ endif()
 
 set(ATUI_SRC_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(ATUI_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+# Vendored libraries; third_party/utfcpp's README says why it is vendored and what the
+# patch is.  Header-only, and only src/net/json_extract.cpp asks of it.
+set(ATUI_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 
 set(ATUI_SOURCES
     "${ATUI_SRC_DIR}/main.cpp"
@@ -195,6 +198,7 @@ target_include_directories(atui
     PRIVATE
         "${ATUI_SRC_DIR}"
         "${ATUI_TESTS_DIR}"
+        "${ATUI_THIRD_PARTY_DIR}/utfcpp/include"
 )
 
 target_link_libraries(atui
