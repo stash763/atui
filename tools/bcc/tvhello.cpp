@@ -318,6 +318,395 @@ void pmModelChosen( int index )
 
 } /* extern "C" */
 
+/* ------------------------------------------------------------ providers ---- */
+
+/* The provider store the editor reads and writes.  In the application it is a settings
+   section per provider -- name, url, key, model, temperature, one flag -- plus a model
+   list that a url can answer with (src/settings, src/net/models.cpp).  Here it is a
+   table, because what is under test is a dialog reaching the store through the eleven
+   functions of pmdialogs.h; but it is a table built in the shapes that make the
+   interesting cases reachable, which is the whole art of this harness:
+
+     * three providers by default, so the active mark is not the same fact as "first
+       row" and switching rows is distinguishable from staying;
+     * a fourth name long enough to make the list scroll (ATUI_PROV_COUNT);
+     * an accented name under ATUI_ACCENT, which is the byte a control has to carry
+       unchanged in both directions;
+     * ATUI_PROV_STARNAME, which names one provider with a trailing " *" -- the case
+       the PM front resolves by trimming the marker off the row's text and so cannot
+       tell apart.  A front that identifies rows by position rather than by parsing
+       what it painted does not care, and this is the run that shows which is which;
+     * ATUI_PROV_TWINS, which goes one better: "local" active and "local *" next to it,
+       so both rows are the same string and only the position can say which is which;
+     * per-provider model lists of different lengths, because the model list is refilled
+       whenever the provider changes: same-length lists hide an off-by-one there, and
+       the failure is a dialog that lists one provider's models while editing another;
+     * ATUI_PROV_REFRESH_FAIL, the only way to see the error path and to check that a
+       failed refresh leaves the store's models where they were.
+
+   ATUI_PROV_COUNT and ATUI_PROV_ACTIVE set how many and which is active; the defaults
+   are three and the first. */
+#define kProvMax 8
+#define kProvModelMax 5
+
+static PmProvider gProv[ kProvMax ];
+static char gProvModels[ kProvMax ][ kProvModelMax ][ 56 ];
+static int  gProvModelCount[ kProvMax ];
+static int  gProvCount;
+static int  gProvActive;
+static int  gProvSeeded;
+static int  gProvSaves;         /* pmProvSave() calls: the verbs' evidence */
+static int  gProvRefreshes;
+
+static void provSetModels( int which, const char *a, const char *b, const char *c )
+{
+    int n = 0;
+
+    if( a != 0 )
+        strcpy( gProvModels[ which ][ n++ ], a );
+    if( b != 0 && n < kProvModelMax )
+        strcpy( gProvModels[ which ][ n++ ], b );
+    if( c != 0 && n < kProvModelMax )
+        strcpy( gProvModels[ which ][ n++ ], c );
+    gProvModelCount[ which ] = n;
+}
+
+static void provSeed( void )
+{
+    int i;
+
+    if( gProvSeeded )
+        return;
+    gProvSeeded = 1;
+
+    gProvCount = getenv( "ATUI_PROV_COUNT" ) != 0
+                     ? atoi( getenv( "ATUI_PROV_COUNT" ) ) : 3;
+    if( gProvCount < 0 )
+        gProvCount = 0;
+    if( gProvCount > kProvMax )
+        gProvCount = kProvMax;
+    gProvActive = getenv( "ATUI_PROV_ACTIVE" ) != 0
+                      ? atoi( getenv( "ATUI_PROV_ACTIVE" ) ) : 0;
+    if( gProvActive < 0 || gProvActive >= gProvCount )
+        gProvActive = gProvCount > 0 ? 0 : -1;     /* no providers, no active one */
+
+    for( i = 0; i < kProvMax; ++i )
+        {
+        memset( &gProv[ i ], 0, sizeof( gProv[ i ] ) );
+        gProvModelCount[ i ] = 0;
+        }
+
+    /* Distinct names, none of them a prefix of another, because the front under test
+       may resolve a row by reading its text and comparing: two names that differ only
+       in the marker this dialog appends would let a wrong answer look right. */
+    strcpy( gProv[ 0 ].name, "default" );
+    strcpy( gProv[ 1 ].name, getenv( "ATUI_ACCENT" ) != 0 ? kAccentRow : "lab" );
+    strcpy( gProv[ 2 ].name, "local" );
+    strcpy( gProv[ 3 ].name,
+            "a-provider-with-a-name-long-enough-to-scroll-the-list" );
+    strcpy( gProv[ 4 ].name, "staging" );
+    strcpy( gProv[ 5 ].name, "archive" );
+    strcpy( gProv[ 6 ].name, "spare" );
+    strcpy( gProv[ 7 ].name, "other" );
+    if( getenv( "ATUI_PROV_STARNAME" ) != 0 && gProvCount > 1 )
+        {
+        /* The name itself ends with what the dialog uses as its mark.  The row then
+           reads the same whether the marker is on this row or in the name, and a
+           front that parses rows cannot tell them apart. */
+        strcat( gProv[ gProvCount - 1 ].name, " *" );
+        }
+    if( getenv( "ATUI_PROV_TWINS" ) != 0 && gProvCount > 1 )
+        {
+        /* The sharpest form of the same case, and the one that cannot be argued about:
+           provider 0 is named "local" and is the active one, and provider 1 is named
+           "local *", so the two rows are the *same string* -- "local *" twice.  A front
+           that recovers a name from a row has two rows saying one name and no way to
+           pick; a front that uses the row's position edits provider 1, which is what
+           `providers: set [1]` in the log says it did.  pmdlg.cpp's lookup trims both
+           rows to "local" and answers with whichever provider is named that, which is a
+           reading of its code rather than a measurement of this run. */
+        strcpy( gProv[ 0 ].name, "local" );
+        strcpy( gProv[ 1 ].name, "local *" );
+        gProvActive = 0;
+        }
+
+    strcpy( gProv[ 0 ].baseUrl, "http://10.0.0.1:10001/v1" );
+    strcpy( gProv[ 0 ].apiKey, "key-default" );
+    strcpy( gProv[ 0 ].model, "llama" );
+    strcpy( gProv[ 0 ].temperature, "0.70" );
+    gProv[ 0 ].resendThinking = 0;
+
+    strcpy( gProv[ 1 ].baseUrl, "http://127.0.0.1:8080/v1" );
+    strcpy( gProv[ 1 ].apiKey, "" );
+    strcpy( gProv[ 1 ].model, "ternary-27b" );
+    strcpy( gProv[ 1 ].temperature, "0.20" );
+    gProv[ 1 ].resendThinking = 1;
+
+    strcpy( gProv[ 2 ].baseUrl, "http://example.test:1234/v1" );
+    strcpy( gProv[ 2 ].apiKey, "key-local" );
+    strcpy( gProv[ 2 ].model, "a-7b" );
+    strcpy( gProv[ 2 ].temperature, "" );      /* never set: the "empty keeps it" case */
+    gProv[ 2 ].resendThinking = 0;
+
+    for( i = 3; i < kProvMax; ++i )
+        {
+        sprintf( gProv[ i ].baseUrl, "http://10.0.3.%d:10001/v1", i );
+        strcpy( gProv[ i ].apiKey, "" );
+        sprintf( gProv[ i ].model, "model-%d", i );
+        strcpy( gProv[ i ].temperature, "0.50" );
+        }
+
+    /* Deliberately uneven: two, one, three.  See the comment above. */
+    provSetModels( 0, "llama", "llama-code", 0 );
+    provSetModels( 1, "ternary-27b", 0, 0 );
+    provSetModels( 2, "a-7b", "b-7b-instruct", "c-coder-with-a-longer-model-name" );
+    for( i = 3; i < kProvMax; ++i )
+        provSetModels( i, gProv[ i ].model, 0, 0 );
+}
+
+/* The one thing a run may do to the store from the watch loop: rename a provider
+   behind the dialog's back.  It is here because the providers dialog compares a row's
+   text against the store before it acts on the row, and a check nobody has seen fire
+   is the same as no check.  Renaming through the store's own array is what a second
+   writer to the settings file would amount to: the list box keeps showing the old
+   name, the store has a new one, and the row is now a claim about something that is no
+   longer true. */
+static void provRenameForWatch( int index )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        {
+        say( "providers: rename refused, no index %d\n", index );
+        return;
+        }
+    say( "providers: [%s] renamed from outside the dialog\n", gProv[ index ].name );
+    strcpy( gProv[ index ].name, "renamed-while-open" );
+}
+
+extern "C" {
+
+int pmProvCount( void )
+{
+    provSeed();
+    return gProvCount;
+}
+
+int pmProvActive( void )
+{
+    provSeed();
+    return gProvActive;
+}
+
+const char *pmProvName( int index )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        return "";
+    return gProv[ index ].name;
+}
+
+void pmProvGet( int index, PmProvider *out )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount || out == 0 )
+        return;
+    *out = gProv[ index ];
+}
+
+void pmProvSet( int index, const PmProvider *in )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount || in == 0 )
+        {
+        say( "providers: set refused for index %d\n", index );
+        return;
+        }
+    /* What the store was told, in the two forms that matter: the identity, and whether
+       the value actually moved.  A dialog that commits the wrong row is the bug this
+       table exists to catch, so the line names the row it wrote as well as the name it
+       was given. */
+    say( "providers: set [%d] name [%s] url [%s] model [%s] temp [%s] resend %d"
+         " (was name [%s] url [%s])\n", index, in->name, in->baseUrl, in->model,
+         in->temperature, in->resendThinking, gProv[ index ].name,
+         gProv[ index ].baseUrl );
+    gProv[ index ] = *in;
+}
+
+void pmProvSave( void )
+{
+    provSeed();
+    ++gProvSaves;
+    say( "providers: save #%d, %d provider(s), active [%d] [%s]\n", gProvSaves,
+         gProvCount, gProvActive, pmProvName( gProvActive ) );
+}
+
+int pmProvAdd( void )
+{
+    char name[ 64 ];
+    int i;
+
+    provSeed();
+    if( gProvCount >= kProvMax )
+        {
+        say( "providers: add refused, the table holds %d\n", kProvMax );
+        return -1;
+        }
+    i = gProvCount;
+    sprintf( name, "new-%d", i + 1 );
+    memset( &gProv[ i ], 0, sizeof( gProv[ i ] ) );
+    strcpy( gProv[ i ].name, name );
+    strcpy( gProv[ i ].temperature, "0.70" );
+    provSetModels( i, name, 0, 0 );
+    ++gProvCount;
+    /* Saved by the caller's own rule (a verb persists), counted here so a run can see
+       the add and the save as two facts. */
+    pmProvSave();
+    say( "providers: added [%d] [%s]\n", i, name );
+    return i;
+}
+
+int pmProvDelete( int index )
+{
+    int i;
+
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        {
+        say( "providers: delete refused, no index %d\n", index );
+        return 0;
+        }
+    if( gProvCount <= 1 )
+        {
+        say( "providers: delete of [%s] refused, the only provider\n",
+             gProv[ index ].name );
+        return 0;
+        }
+    say( "providers: deleting [%d] [%s]\n", index, gProv[ index ].name );
+    for( i = index; i + 1 < gProvCount; ++i )
+        {
+        int m;
+
+        gProv[ i ] = gProv[ i + 1 ];
+        for( m = 0; m < kProvModelMax; ++m )
+            {
+            strcpy( gProvModels[ i ][ m ], gProvModels[ i + 1 ][ m ] );
+            gProvModels[ i ][ m ][ sizeof( gProvModels[ i ][ m ] ) - 1 ] = '\0';
+            }
+        gProvModelCount[ i ] = gProvModelCount[ i + 1 ];
+        }
+    --gProvCount;
+    if( gProvActive >= gProvCount )
+        gProvActive = 0;
+    else if( gProvActive > index )
+        --gProvActive;
+    pmProvSave();
+    return 1;
+}
+
+void pmProvSetActive( int index )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        {
+        say( "providers: make active refused, no index %d\n", index );
+        return;
+        }
+    say( "providers: active %d [%s], was %d\n", index, gProv[ index ].name,
+         gProvActive );
+    gProvActive = index;
+    pmProvSave();
+}
+
+int pmProvModelCount( int index )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        return 0;
+    return gProvModelCount[ index ];
+}
+
+const char *pmProvModelName( int index, int model )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount || model < 0
+        || model >= gProvModelCount[ index ] )
+        return "";
+    return gProvModels[ index ][ model ];
+}
+
+void pmProvPickModel( int index, const char *model )
+{
+    provSeed();
+    if( index < 0 || index >= gProvCount || model == 0 )
+        {
+        say( "providers: pick refused, no index %d\n", index );
+        return;
+        }
+    say( "providers: [%s] model [%s], was [%s]\n", gProv[ index ].name, model,
+         gProv[ index ].model );
+    strncpy( gProv[ index ].model, model, sizeof( gProv[ index ].model ) - 1 );
+    gProv[ index ].model[ sizeof( gProv[ index ].model ) - 1 ] = '\0';
+    pmProvSave();
+}
+
+int pmProvRefresh( int index, const char *url, const char *key,
+                   const char *modelWant, char *err, int errLen )
+{
+    int keep = -1, m;
+    const char *wanted = modelWant != 0 ? modelWant : "";
+
+    provSeed();
+    if( index < 0 || index >= gProvCount )
+        return -1;
+    ++gProvRefreshes;
+
+    /* The two urls, side by side, because that comparison is the measurement: a dialog
+       that refreshed the stored url when the field said otherwise would answer about a
+       machine the person was not pointing at, and only this line distinguishes the two
+       after the fact.  The key is counted rather than printed, since printing keys is
+       not a habit worth starting in a harness that writes a log file. */
+    say( "providers: refresh #%d of [%s]: typed url [%s], stored url [%s],"
+         " key %d byte(s), wanted model [%s]\n", gProvRefreshes,
+         gProv[ index ].name, url != 0 ? url : "", gProv[ index ].baseUrl,
+         key != 0 ? (int) strlen( key ) : 0, wanted );
+
+    if( getenv( "ATUI_PROV_REFRESH_FAIL" ) != 0 )
+        {
+        /* Long on purpose: the status static is 286 dialog units and the front is
+           expected to ellipsize it, so a short message would not test that the whole
+           error still reaches somewhere readable. */
+        sprintf( err, "GET %s/models failed: no route to host (checked the url,"
+                 " the key and that the server is up; nothing was changed)",
+                 url != 0 ? url : "?" );
+        say( "providers: refresh failed, models left at %d row(s)\n",
+             gProvModelCount[ index ] );
+        return -1;
+        }
+
+    for( m = 0; m < gProvModelCount[ index ]; ++m )
+        {
+        if( strcmp( gProvModels[ index ][ m ], wanted ) == 0 )
+            keep = m;
+        }
+    provSetModels( index, "fresh-1", "fresh-2", "fresh-3" );
+    if( keep >= 0 )
+        {
+        /* The model list came from elsewhere; the chosen model is kept as the chosen
+           model even when the new list does not contain it, which is what the
+           application's refresh does and why the field has to be repainted. */
+        say( "providers: refresh kept the wanted model [%s]\n", wanted );
+        }
+    else
+        {
+        strcpy( gProv[ index ].model, gProvModels[ index ][ 0 ] );
+        }
+    say( "providers: refresh answered %d model(s), model now [%s]\n",
+         gProvModelCount[ index ], gProv[ index ].model );
+    return gProvModelCount[ index ];
+}
+
+} /* extern "C" */
+
 /* --------------------------------------------------------------- undo ------ */
 
 /* The journal the undo box lists.  In the application these are entries read from
@@ -791,8 +1180,14 @@ static void noteClipboard( TStringView text )
  * checkbox, which is how a run shows that OK applies what the control says rather than
  * what the file said.  ATUI_PROMPT_TOUCH appends a line to the instruction file at
  * that many milliseconds into a run, standing for an editor saving while the dialog is
- * open -- the state the Reload button exists to notice.  All of them address controls
- * by class and style, never by the driver's ids. */
+ * open -- the state the Reload button exists to notice.  ATUI_DISMISS_LIST says which of
+ * a dialog's list boxes a row means, counted in template order (the providers editor has
+ * two, and their models are the second), and ATUI_PUSH2 presses a second verb after the
+ * first, which is how a run reaches a state made of two clicks.  ATUI_PROV_RENAME
+ * renames a provider from outside while the dialog is open -- the only way to show that
+ * a front's row check can fire.  ATUI_TYPE takes hex code points, or "fill:N" for N
+ * copies of 'x' when what matters is length rather than content.  All of these address
+ * controls by class and style, never by the driver's ids. */
 enum { kDismissClose = 0, kDismissOK = 1, kDismissWatch = 2 };
 
 struct DismissWhat
@@ -811,6 +1206,10 @@ struct DismissWhat
     int tab;          // >= 0: write the controls' tab stops, after posting this many Tabs
     int check;        // checkbox to tick (posted BM_CLICK), -1 for none
     int touch;        // >= 0: append a line to the instruction file at this many ms
+    int list;         // which list box a row or a read-back means (0 = the first)
+    int push2;        // second push button, pressed after the first: a verb on a verb
+    int rename;       // provider index the harness renames mid-run
+    int renameAt;     // ...at this many ms (-1: never)
     int action;
     };
 
@@ -820,8 +1219,8 @@ struct DismissWhat
 static const int kWatchMs = 5 * 60 * 1000;
 
 static DismissWhat watchWhat =
-    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, -1, -1,
-      kDismissClose };
+    { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, -1, -1, 0, -1,
+      -1, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -919,6 +1318,29 @@ static HWND nthRadioButton( HWND dlg, int n )
                 return ctl;
             ++seen;
             }
+        }
+}
+
+/* The n-th list box of a dialog, counted in template order.
+ *
+ * Needed by a dialog with two of them -- the providers editor has the providers and
+ * their models -- where "select row 2" is ambiguous and picking the first list box
+ * found would mean a run cannot reach the second.  It is the same rule as every other
+ * control in this rig: counted by window class, in the order the template lists them,
+ * which is the order the person sees. */
+static HWND nthListBox( HWND dlg, int n )
+{
+    HWND ctl = 0;
+    int seen = 0;
+
+    for(;;)
+        {
+        ctl = FindWindowEx( dlg, ctl, "LISTBOX", 0 );
+        if( ctl == 0 )
+            return 0;
+        if( seen == n )
+            return ctl;
+        ++seen;
         }
 }
 
@@ -1033,7 +1455,7 @@ static void noteControlText( HWND ctl, const char *prefix, int elapsed )
  * took the text instead of trusting an index a reader has to look up somewhere. */
 static void typeInto( HWND dlg, int field, const char *codePoints, int elapsed )
 {
-    WCHAR wide[ 64 ];
+    WCHAR wide[ 192 ];
     char note[ 80 ];
     HWND ctl = nthEdit( dlg, field );
     const char *p = codePoints;
@@ -1047,6 +1469,25 @@ static void typeInto( HWND dlg, int field, const char *codePoints, int elapsed )
 
     sprintf( note, "type: field %d held", field );
     noteControlText( ctl, note, elapsed );
+
+    if( strncmp( codePoints, "fill:", 5 ) == 0 )
+        {
+        /* N copies of 'x', because a length is what a field's limit is about and 140
+         * hex code points in an environment variable is not a thing anyone should
+         * type.  This is the knob that measures how much an edit really takes. */
+        const int want = atoi( codePoints + 5 );
+        int have = 0;
+
+        while( have + 1 < (int) ( sizeof( wide ) / sizeof( wide[ 0 ] ) )
+               && have < want )
+            wide[ have++ ] = L'x';
+        wide[ have ] = 0;
+        SetWindowTextW( ctl, wide );
+        sprintf( note, "type: %d 'x' written to field %d, control now holds %d",
+                 have, field, (int) SendMessage( ctl, WM_GETTEXTLENGTH, 0, 0 ) );
+        watchNote( note, elapsed );
+        return;
+        }
 
     for(;;)
         {
@@ -1467,6 +1908,7 @@ static DWORD WINAPI dismissThread( void *argp )
                           : what.ms + 2000 + (what.ask >= 0 ? 6000 : 0);
     int seen = 0, done = 0, gone = 0;
     int touched = 0;
+    int renamed = 0;
     HWND lastDlg = 0;
 
     for( int elapsed = 0; elapsed < until && !done; elapsed += 50 )
@@ -1503,6 +1945,19 @@ static DWORD WINAPI dismissThread( void *argp )
             watchNote( "the instruction file gained a line from outside", elapsed );
             }
 
+        /* The other way to change something under a dialog: the store itself.  The
+         * providers dialog checks a row's text against the string it painted there
+         * before it acts on the row, and the only way to show that the check can fire
+         * is to move the store out from under the display -- here by renaming a
+         * provider behind the dialog's back, which is what any second writer to the
+         * settings would amount to. */
+        if( dlg != 0 && what.renameAt >= 0 && !renamed && elapsed >= what.renameAt )
+            {
+            renamed = 1;
+            provRenameForWatch( what.rename );
+            watchNote( "the store's provider was renamed from outside", elapsed );
+            }
+
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
             {
             if( what.clear >= 0 )
@@ -1520,14 +1975,34 @@ static DWORD WINAPI dismissThread( void *argp )
                  * harness that reaches in through the window manager should not
                  * need to know it.  It is also what a user does -- they see a list
                  * and click a row, they do not know what number it was built with.
+                 * Which list is the n-th one is the only extra knowledge a dialog
+                 * with two of them needs, and it is a count of what is on the screen
+                 * rather than a number out of the template.
+                 *
                  * The SendMessage crosses threads, which the system runs in the
-                 * dialog's own thread; it is the message a click on that row posts. */
-                HWND list = FindWindowEx( dlg, 0, "LISTBOX", 0 );
+                 * dialog's own thread.
+                 *
+                 * LB_SETCURSEL alone is not a click, and this is the one place in
+                 * this rig where that shows: a programmatic selection moves the
+                 * highlight and sends the parent nothing, so a dialog that acts on
+                 * LBN_SELCHANGE -- which is every dialog here that switches anything
+                 * on a row -- sits untouched.  Measured before this line was written:
+                 * the row highlighted, the diary said so, and the application was
+                 * never told.  So the harness posts what the click posts.  The control
+                 * id comes from the window itself, which keeps the promise above: the
+                 * rig asks the control what it is called rather than reading the
+                 * template. */
+                HWND list = nthListBox( dlg, what.list );
                 if( list != 0 )
                     {
+                    const int id = (int) GetWindowLong( list, GWL_ID );
+
                     SendMessage( list, LB_SETCURSEL, (WPARAM) what.row, 0 );
-                    char text[ 40 ];
-                    sprintf( text, "row %d selected", what.row );
+                    PostMessage( dlg, WM_COMMAND,
+                                 MAKEWPARAM( id, LBN_SELCHANGE ), (LPARAM) list );
+                    char text[ 64 ];
+                    sprintf( text, "list %d row %d selected, LBN_SELCHANGE posted",
+                             what.list, what.row );
                     watchNote( text, elapsed );
                     }
                 else
@@ -1540,6 +2015,13 @@ static DWORD WINAPI dismissThread( void *argp )
              * the verb that asks it. */
             if( what.push >= 0 )
                 clickPushButton( dlg, what.push, elapsed );
+            /* A second verb, in the same run and after the first, because the
+             * providers dialog's interesting states are made of two: create a provider
+             * and then make it active, refresh and then accept what came back, delete
+             * the one that was active and see which row the dialog lands on.  Two runs
+             * cannot say those, since a run starts from the seeded store. */
+            if( what.push2 >= 0 )
+                clickPushButton( dlg, what.push2, elapsed );
             if( what.ask >= 0 )
                 answerQuestionBox( dlg, what.ask, elapsed );
             if( what.note != 0 )
@@ -1560,16 +2042,36 @@ static DWORD WINAPI dismissThread( void *argp )
             }
         }
 
-    /* A dialog that is still open when the budget runs out is a dialog that refused
-     * to be closed, which for two of these fronts is the correct answer: accepting
-     * with nothing selected stays put.  Leaving it open meant the run only ended when
-     * a timer killed the process, so the guard's own log line was the last thing
-     * written and the kit's answer never was -- measuring a refusal by hanging is not
-     * measuring it.  Close it and say that this helper did. */
+    /* What to do about a window that is still there depends on whether this helper
+     * asked it to go, and the loop never gets to see the answer: acting sets `done`,
+     * and `done` ends the loop, so `gone` is only ever set by a dialog that closed on
+     * its own.  Asking once more, with a moment to answer, is what makes the diary say
+     * which of the three happened -- gone after our doing, still open because this
+     * dialog refuses (accepting with nothing selected stays put, which for two of these
+     * fronts is the correct answer), or never acted on at all because the budget ran
+     * out.  Leaving it open was never an option: the run would end only when a timer
+     * killed the process, so the guard's own line was the last thing written and the
+     * kit's answer never was, and measuring a refusal by hanging is not measuring it. */
     if( seen && !gone && lastDlg != 0 )
         {
-        watchNote( "still open at the end of the budget: closing it here", 0 );
-        PostMessage( lastDlg, WM_CLOSE, 0, 0 );
+        int waited = 0;
+
+        while( waited < 1000 && IsWindow( lastDlg ) )
+            {
+            Sleep( 50 );
+            waited += 50;
+            }
+        if( !IsWindow( lastDlg ) )
+            watchNote( "dialog gone after our doing", waited );
+        else
+            {
+            watchNote( done
+                           ? "still open after we acted, so this dialog refuses: "
+                             "closing it here"
+                           : "still open at the end of the budget: closing it here",
+                       waited );
+            PostMessage( lastDlg, WM_CLOSE, 0, 0 );
+            }
         }
     return 0;
 }
@@ -1637,11 +2139,45 @@ static DismissWhat dismissFromEnv( const char *title )
                      ? atoi( getenv( "ATUI_CLICK_CHECK" ) ) : -1;
     what.touch = getenv( "ATUI_PROMPT_TOUCH" ) != 0
                      ? atoi( getenv( "ATUI_PROMPT_TOUCH" ) ) : -1;
+    /* Which of a dialog's list boxes a row means (the providers editor has two, and
+       the models list is the second), and the verb pressed after the first verb. */
+    what.list = getenv( "ATUI_DISMISS_LIST" ) != 0
+                    ? atoi( getenv( "ATUI_DISMISS_LIST" ) ) : 0;
+    what.push2 = getenv( "ATUI_PUSH2" ) != 0
+                     ? atoi( getenv( "ATUI_PUSH2" ) ) : -1;
+    /* Rename a provider mid-run (the guard-measurement for the providers dialog).  The
+       moment defaults to half a second in, which is "while the box is open and before
+       the press at what.ms"; ATUI_RENAME_MS moves it. */
+    what.rename = getenv( "ATUI_PROV_RENAME" ) != 0
+                      ? atoi( getenv( "ATUI_PROV_RENAME" ) ) : -1;
+    what.renameAt = getenv( "ATUI_RENAME_MS" ) != 0
+                        ? atoi( getenv( "ATUI_RENAME_MS" ) )
+                        : (what.rename >= 0 ? 500 : -1);
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
                                                           : kDismissClose;
     return what;
+}
+
+/* The provider store, written out.  The providers dialog persists its verbs where they
+ * stand, so the only evidence that a verb reached the store is the store itself, printed
+ * on both sides of the run. */
+static void sayProviders( const char *when )
+{
+    PmProvider p;
+    int i;
+
+    say( "providers: %s -- %d provider(s), active %d [%s]\n", when, pmProvCount(),
+         pmProvActive(), pmProvName( pmProvActive() ) );
+    for( i = 0; i < pmProvCount(); ++i )
+        {
+        pmProvGet( i, &p );
+        say( "providers: %s [%d] name [%s] url [%s] key %d byte(s) model [%s]"
+             " temp [%s] resend %d, %d model(s)\n", when, i, p.name, p.baseUrl,
+             (int) strlen( p.apiKey ), p.model, p.temperature, p.resendThinking,
+             pmProvModelCount( i ) );
+        }
 }
 
 static void runApp()
@@ -1844,6 +2380,35 @@ static void runApp()
             pmPromptsView( &view );
             say( "kit: prompts() answered %d (%s); brief now %d, file %d line(s)\n",
                  answered, kitAnswer( answered ), view.hostBrief, view.lineCount );
+            }
+        }
+
+    /* The provider store's editor.  The store is printed on both sides of the run
+     * because this dialog's verbs persist where they stand: three providers before and
+     * four after is New reaching the store, and the same count with a different active
+     * name is Make active having done something other than repaint.  OK is the one
+     * thing that does not persist on its own -- it commits the fields and saves -- so
+     * the pair of prints is also the difference between the two kinds of button.
+     *
+     * For a run command, the dialog's push buttons in template order: New 0, Delete 1,
+     * Make active 2, Refresh 3, OK 4, Cancel 5.  The checkbox is not a push button and
+     * is not counted, so the numbering is the template's and not the screen's.
+     * ATUI_DISMISS_LIST says which list box a row means (providers 0, models 1), and
+     * ATUI_PUSH2 presses a second verb in the same run, because the states worth
+     * measuring here are made of two -- create then activate, refresh then accept,
+     * delete the active one and see where the selection lands. */
+    if( getenv( "ATUI_PROVIDERS" ) != 0 )
+        {
+        say( "kit: providers=%s\n",
+             gPmDialogs != 0 && gPmDialogs->providers != 0 ? "yes" : "no" );
+        sayProviders( "before" );
+        if( gPmDialogs != 0 && gPmDialogs->providers != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Providers" ) );
+            const int answered = gPmDialogs->providers();
+            say( "kit: providers() answered %d (%s)\n", answered,
+                 kitAnswer( answered ) );
+            sayProviders( "after" );
             }
         }
 
