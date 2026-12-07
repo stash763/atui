@@ -32,9 +32,11 @@ endif()
 
 set(ATUI_SRC_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(ATUI_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-# Vendored libraries; third_party/utfcpp's README says why it is vendored and what the
-# patch is.  Header-only, and only src/net/json_extract.cpp asks of it.
-set(ATUI_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
+# utfcpp is a git submodule -- our fork of nemtrif/utfcpp, see .gitmodules.  Header-only,
+# and only src/net/json_extract.cpp asks of it, for one thing: the UTF-8 floor.  What the
+# fork changes and what was measured about it is that branch's commit message; why atui
+# needs it at all is the comment above the floor.
+set(ATUI_UTFCPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/utfcpp/source")
 
 set(ATUI_SOURCES
     "${ATUI_SRC_DIR}/main.cpp"
@@ -155,6 +157,16 @@ if(ATUI_HAVE_NETWORK)
         "${ATUI_SRC_DIR}/net/json_extract.cpp"
         "${ATUI_SRC_DIR}/net/dbg.cpp"
     )
+    # Asked here rather than at the set(): a -DATUI_HAVE_NETWORK=OFF build has no use for
+    # utfcpp and should not have to check out a submodule it will never compile.  A clone
+    # that never ran `git submodule update --init` otherwise fails as a compile error
+    # naming utf8.h and nothing else, which leaves the reader to work out that the file
+    # lives in a repository their clone does not have.
+    if(NOT EXISTS "${ATUI_UTFCPP_DIR}/utf8.h")
+        message(FATAL_ERROR
+                "utfcpp is not checked out at ${ATUI_UTFCPP_DIR}.\n"
+                "Run: git submodule update --init utfcpp")
+    endif()
     add_compile_definitions(ATUI_HAVE_NETWORK=1)
     # And nothing is linked for it: the transport is sockets and string handling,
     # the same code the Open Watcom build compiles.  An HTTP library would be one
@@ -198,7 +210,7 @@ target_include_directories(atui
     PRIVATE
         "${ATUI_SRC_DIR}"
         "${ATUI_TESTS_DIR}"
-        "${ATUI_THIRD_PARTY_DIR}/utfcpp/include"
+        "${ATUI_UTFCPP_DIR}"
 )
 
 target_link_libraries(atui

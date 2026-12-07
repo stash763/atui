@@ -9,7 +9,7 @@
 #include <cstring>
 #include <stdio.h>            // stderr, for the ATUI_HTTP_DEBUG note below
 
-#include <utf8.h>             // third_party/utfcpp: the UTF-8 floor, and why it is vendored
+#include <utf8.h>             // utfcpp (submodule, our fork): the UTF-8 floor, and why
 
 namespace atui {
 namespace net {
@@ -205,10 +205,11 @@ std::string deltaStr( const std::string &json, const char *key )
 // push_back, and its <iterator> fails inside itself when the instantiation is
 // attempted -- and where a library offers two shapes, atui uses the one that exists
 // on every target, so the repair is one code path in the program rather than one
-// per toolchain.  That it costs nothing in behaviour is not assumed: the digest in
-// third_party/utfcpp/README.md compares this appender's output against the
-// convenience form's on 17 million inputs, on four g++ configurations and on
-// Borland 5.02 and Open Watcom 1.9.
+// per toolchain.  That it costs nothing in behaviour is not assumed: tools/utf8_digest.cpp
+// compares this appender's output against the convenience form's on 17 million inputs, on
+// four g++ configurations and on Borland 5.02 and Open Watcom 1.9, and the numbers it
+// printed against this library as the utfcpp submodule carries it are in that branch's
+// commit message.
 class ByteAppender
 {
 public:

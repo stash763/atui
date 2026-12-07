@@ -6,8 +6,18 @@
 <pristine-source-dir> is utfcpp's own `source/` directory (the one containing utf8.h and
 utf8/); at v5.0.1 it is what `git clone https://github.com/nemtrif/utfcpp && git checkout
 v5.0.1` puts there.  The directory is copied, the copy is patched, and the patch is audited.
-third_party/utfcpp/README.md is the account of why each hunk exists and what was measured to
-show it; this file is the machine-readable half of that.
+The fork itself lives at https://github.com/stash763/utfcpp, branch atui-5.0.1 (tag
+atui-5.0.1-1), and atui builds it from there as the `utfcpp` submodule.  The account of why
+each hunk exists and what was measured to show it is that branch's commit message; this file
+is the machine-readable half of it, and the reason a fork is reproducible rather than a tree
+someone edited.
+
+Moving to a newer upstream is a new branch, not this patch carried forward: clone upstream at
+the new tag, run this script against it into an empty directory, and `diff -ruN` the result
+against `utfcpp/source/`.  A pattern that stopped matching fails loudly here, which is the
+point; what it cannot detect is a hunk that still applies and no longer means anything, which
+is why every hunk gets re-measured against the version it lands on (see the stdint.h story at
+the end of this docstring).
 
 Every replacement is anchored and counted.  A pattern that does not match exactly the
 expected number of times is an error and the run fails: a silently skipped hunk is a fork
@@ -512,7 +522,7 @@ def main(argv):
         print("PATCH FAILED (%d patch, %d audit)" % (len(fails), len(problems)))
         return 1
     print("patched %s -> %s, all hunks matched, guards audited clean" % (src, dst))
-    print("to regenerate the carried diff: diff -ruN a b, with pristine as a/ and this as b/")
+    print("to see what a fork would change: diff -ruN utfcpp/source %s" % dst)
     return 0
 
 

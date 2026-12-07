@@ -9,7 +9,7 @@
 -i=tvision\include\tvision
 -i=tvision\include\tvision\compat\windows
 -i=src
--i=third_party\utfcpp\include
+-i=utfcpp\source
 -DATUI_VERSION="0.0.0-os2"
 -DINCL_DOS
 -DATUI_HAVE_OS2_THREADS

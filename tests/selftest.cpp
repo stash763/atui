@@ -1201,8 +1201,8 @@ int test_net_json_escapes()
 // -- the café of the bug report, a CP850 terminal's box drawing, a truncated
 // sequence, an overlong one, a surrogate, a five-byte lead.  The expected outputs
 // are utfcpp's, byte for byte, and they are the same outputs the digest reports on
-// Borland 5.02 and Open Watcom 1.9 (third_party/utfcpp/README.md), which is what
-// makes it safe for the repair to be one code path on every target.
+// Borland 5.02 and Open Watcom 1.9 (the utfcpp submodule's branch commit message), which is
+// what makes it safe for the repair to be one code path on every target.
 //
 // The valid cases are the ones that matter most: a floor that ate correct UTF-8
 // would be a worse bug than the one it fixes, and they are 99.99% of what this

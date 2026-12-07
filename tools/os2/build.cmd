@@ -145,19 +145,20 @@ rem about its contents live here instead.
 rem
 rem Two of its lines are atui's rather than tvision's:
 rem
-rem   -i=third_party\utfcpp\include
-rem                  the vendored UTF-8 library (that directory's README says why it
-rem                  is vendored and what the patch is).  One directory is enough
-rem                  here, where bc5 needs the subdirectory too: Watcom does search
-rem                  the directory of the header doing the including, so
-rem                  utf8/checked.h finds "core.h" by itself (measured, with the
-rem                  library mirrored to c:\atui\utp).
+rem   -i=utfcpp\source
+rem                  the UTF-8 library: a submodule of our fork of nemtrif/utfcpp.
+rem                  What the fork changes, and what was measured about each hunk, is
+rem                  that branch's commit message; why atui needs the library at all is
+rem                  the comment above the floor in src\net\json_extract.cpp.  One
+rem                  directory is enough here, where bc5 needs the subdirectory too:
+rem                  Watcom does search the directory of the header doing the including,
+rem                  so utf8/checked.h finds "core.h" by itself (measured).
 rem   -DUTF_CPP_ERA_STD=1
 rem                  the era face of that library, which Watcom needs: without it
 rem                  every compile that touches it dies on two "overloaded function
 rem                  is ambiguous" errors for utf8::internal::append (measured).  It
 rem                  is a define in a build file rather than a test of __WATCOMC__
-rem                  inside the library because a vendored library should not know
+rem                  inside the library because a library should not know
 rem                  who is compiling it, and the same one line covers Borland.
 rem
 rem The include paths mirror tv_add_private_includes() in

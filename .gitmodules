@@ -7,3 +7,14 @@
 	# switching the remote changed nothing about what gets compiled.
 	# Upstream, for pulling their fixes in: https://github.com/magiblot/tvision
 	branch = master
+[submodule "utfcpp"]
+	path = utfcpp
+	url = https://github.com/stash763/utfcpp
+	# Our fork of nemtrif/utfcpp, for the same reason as tvision's: atui has to
+	# change it, because Borland 5.02 and Open Watcom 1.9 refuse parts of it that a
+	# modern compiler accepts.  The branch is named for the upstream release it is
+	# anchored to -- atui builds atui-5.0.1, tagged atui-5.0.1-1 -- and that branch's
+	# commit message is the account of every hunk and what was measured.  master is
+	# left exactly at upstream, so the fork still serves to pull their fixes in.
+	# Upstream, for pulling their fixes in: https://github.com/nemtrif/utfcpp
+	branch = atui-5.0.1

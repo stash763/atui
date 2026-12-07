@@ -45,10 +45,10 @@ args = ["clang++", "-fsyntax-only", "-std=c++98", "-Wall", "-Wextra",
         "-Wno-unused-parameter", "-ferror-limit=0"]
 args += ["-D" + d for d in DEFINES]
 args += ["-I", "src", "-I", "tests", "-I", "tvision/include",
-         # The vendored UTF-8 library.  No UTF_CPP_ERA_STD here, and that is the point of
-         # including it: this gate is the library's modern C++98 face, which is what g++
-         # builds and what the digest compares the era face against.
-         "-I", "third_party/utfcpp/include"]
+         # The UTF-8 library (submodule, our fork).  No UTF_CPP_ERA_STD here, and that is
+         # the point of including it: this gate is the library's modern C++98 face, which is
+         # what g++ builds and what the digest compares the era face against.
+         "-I", "utfcpp/source"]
 
 jobs = [(s, subprocess.Popen(args + [s], cwd=ROOT, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, universal_newlines=True))

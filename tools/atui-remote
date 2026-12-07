@@ -1433,17 +1433,17 @@ MANIFEST_NAME = ".atui-sync.json"
 BUILD_RC_MARK = "ATUI-BUILD-RC="
 BUILD_ID_MARK = "ATUI-BUILD-ID="
 
-# What a build needs: the program, the era-compatibility headers, tvision, the
-# vendored UTF-8 library, and this directory's own makefile and batch file, which
-# land in the build root where wmake and cmd.exe look for them.  The vendored
-# headers go at the same relative path they have in the repository, because that
-# is the path defs.rsp's -i names.
+# What a build needs: the program, the era-compatibility headers, tvision, the UTF-8
+# submodule, and this directory's own makefile and batch file, which land in the build root
+# where wmake and cmd.exe look for them.  The library's headers go at the same relative path
+# they have in the repository -- `source/`, which is where utf8.h is -- because that is the
+# path defs.rsp's -i names.
 DEFAULT_MAPS = [
     "src=src",
     "compat=compat",
     "tvision/source=tvision/source",
     "tvision/include=tvision/include",
-    "third_party/utfcpp/include=third_party/utfcpp/include",
+    "utfcpp/source=utfcpp/source",
     "tools/os2=.",
 ]
 

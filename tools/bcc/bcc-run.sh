@@ -73,7 +73,7 @@ INC="-I$(wpath "$ROOT/compat/bcc/include") -I$(wpath "$ROOT/src") -I$(wpath "$RO
 # sibling or one of the two directories above, so a compile runs from the source
 # file's own directory.
 #
-# third_party/utfcpp/include goes on -I twice, and the second is that same quirk
+# utfcpp/source goes on -I twice, and the second is that same quirk
 # rather than tidiness: utf8/checked.h includes "core.h" unprefixed, so with only
 # the parent on the path every compile that touches the library dies on
 # "Unable to open include file 'core.h'" (measured).  The check the paragraph
@@ -81,8 +81,8 @@ INC="-I$(wpath "$ROOT/compat/bcc/include") -I$(wpath "$ROOT/src") -I$(wpath "$RO
 # subdirectory put on the angle-include path -- utf8.h, core.h, checked.h,
 # unchecked.h, cpp11.h, cpp17.h, cpp20.h -- is named by anything in the
 # installation's 336 headers, in src/, in compat/, or in tvision.
-INC="$INC -I$(wpath "$ROOT/third_party/utfcpp/include")"
-INC="$INC -I$(wpath "$ROOT/third_party/utfcpp/include/utf8")"
+INC="$INC -I$(wpath "$ROOT/utfcpp/source")"
+INC="$INC -I$(wpath "$ROOT/utfcpp/source/utf8")"
 
 # One generated file, one line, because the quoting of an absolute include path
 # does not survive a bc5 response file (measured) and this is the only way to
@@ -98,12 +98,12 @@ cat > "$OUT/gen/atui_bcc_root.h" <<ROOT
 ROOT
 INC="$INC -I$(wpath "$OUT/gen")"
 DEF="-D__WIN32__ -DWIN32 -D_CONSOLE -DNOTASM -DATUI_VERSION=\"0.0.0-bcc\""
-# The era face of the vendored UTF-8 library: Borland has no std::iterator_traits, no
-# push_back for std::back_insert_iterator<std::string> to call (and it instantiates that
-# from a definition the program never calls), and it identifies a function template by
-# signature alone, so utfcpp's two internal append() overloads are one function to it.  All
-# three measured; third_party/utfcpp/README.md has them, and the digest that says the era
-# face answers what the modern face answers.
+# The era face of the UTF-8 library: Borland has no std::iterator_traits, no push_back for
+# std::back_insert_iterator<std::string> to call (and it instantiates that from a definition
+# the program never calls), and it identifies a function template by signature alone, so
+# utfcpp's two internal append() overloads are one function to it.  All three measured, and
+# all three are in the utfcpp submodule's branch commit message, alongside the digest that
+# says the era face answers what the modern face answers.
 DEF="$DEF -DUTF_CPP_ERA_STD=1"
 NET=${BCC_NET:-1}
 [ "$NET" = 1 ] && DEF="$DEF -DATUI_HAVE_NETWORK=1"
@@ -313,7 +313,7 @@ case "${1:-}" in
 
     # Any header newer than the stamp invalidates every object.
     if [ ! -f "$GUO/.stamp" ] || [ -n "$(find "$ROOT/tvision/include" \
-         "$ROOT/tvision/source" "$ROOT/compat/bcc/include" "$ROOT/third_party/utfcpp" \
+         "$ROOT/tvision/source" "$ROOT/compat/bcc/include" "$ROOT/utfcpp/source" \
          "$ROOT/tools/bcc" -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
         echo "gui-build: header change (or no stamp): compiling the whole layer"
         rm -f "$GUO"/*.obj
