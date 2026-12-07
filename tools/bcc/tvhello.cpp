@@ -1085,6 +1085,337 @@ void pmPromptsOk( int hostBrief )
 
 } /* extern "C" */
 
+/* ------------------------------------------------------------ sessions ---- */
+
+/* The conversation list the Sessions box reads and changes.  In the application that
+   is SessionStore (src/tui/sessions.cpp): up to sixteen seats, each holding a title
+   and a transcript, one of them active.  The transcript half is nothing a dialog test
+   can see and there is no screen here to move, so this is the titles and the active
+   index -- with the store's *rules* rather than approximations of them, because those
+   rules are exactly what a dialog can find out:
+
+     * a row's text is "N. title" with "   <- here" on the active one, copied from
+       sessionLabel_() rather than paraphrased, so a run comparing this front with the
+       PM one is comparing one grammar;
+     * a blank title on New is not refused: it gets the next generated "Session N"
+       from a counter that never reuses a number (add(), autoTitleFor());
+     * a blank title on Rename *is* refused -- the one row in a list of names that
+       would name nothing -- and blanks around a title are trimmed while blanks inside
+       it stay, because titles are sentences sometimes (trim_());
+     * sixteen is the ceiling and the answer at it is pmSessFull, which is why there is
+       no ATUI_SESS_FULL: set the count to sixteen and press New;
+     * the store is never empty.  Deleting the last conversation resets the seat to a
+       fresh auto-titled one, which a dialog sees as a list that refuses to go away;
+     * deleting before the active seat shifts the active seat down, deleting the active
+       one leaves it on what was next, and deleting the last row lands it on the new
+       last -- remove()'s three cases;
+     * a reply in flight refuses New, Switch and Delete, and does NOT refuse Rename,
+       because a rename touches nothing the turn reads (sessionRename_ carries no
+       guard).  That asymmetry is a fact about the seam and gets its own run.
+
+   ATUI_SESS_COUNT and ATUI_SESS_ACTIVE set the starting shape -- the count cannot go
+   below one, which is not a shortcut but the store's own invariant.  ATUI_SESS_BUSY
+   stands for the turn that is running.  ATUI_SESS_CUT=N removes session N from the
+   store at ATUI_CUT_MS milliseconds into the run, from outside the dialog: that is the
+   state a stale row ordinal is made of, and it is the cost of identity that travels in
+   a label measured rather than argued about. */
+#define kSessMax 16         /* SessionStore::kMaxSessions; the ceiling is reachable,
+                               so it does not need a flag to stand for it */
+
+static char gSess[ kSessMax ][ 96 ];
+static int  gSessCount;
+static int  gSessActive;
+static int  gSessSeeded;
+static int  gSessBusy;
+static int  gSessMoves;         /* switches that actually changed the seat */
+static unsigned long gSessNextAuto = 1;
+static char gSessLabel[ 200 ];  /* pmSessionsLabel's reused static, as the app's is */
+static char gSessMenu[ 200 ];
+static char gSessEcho[ 200 ];   /* a label copied out of the reused static, for prints */
+
+/* The store's trim_: surrounding blanks and tabs go, inside ones stay. */
+static void sessTrim( const char *in, char *out )
+{
+    int a = 0, b = (int) strlen( in );
+
+    while( a != b && ( in[ a ] == ' ' || in[ a ] == '\t' ) )
+        ++a;
+    while( b != a && ( in[ b - 1 ] == ' ' || in[ b - 1 ] == '\t' ) )
+        --b;
+    memcpy( out, in + a, (size_t) ( b - a ) );
+    out[ b - a ] = '\0';
+}
+
+static void sessSeed( void )
+{
+    int i, want;
+
+    if( gSessSeeded )
+        return;
+    gSessSeeded = 1;
+    gSessBusy = getenv( "ATUI_SESS_BUSY" ) != 0;
+
+    want = getenv( "ATUI_SESS_COUNT" ) != 0
+               ? atoi( getenv( "ATUI_SESS_COUNT" ) ) : 3;
+    if( want < 1 )
+        want = 1;                   /* never empty: the store's rule, so this rig's */
+    if( want > kSessMax )
+        want = kSessMax;
+
+    /* Three shapes of title, because the rows differ in ways this dialog has to
+       survive: one short, one long enough to run past the list's width (the header
+       line and the horizontal extent are both measured against that), and one whose
+       only interesting property is the byte no console in this chain carries.  None
+       is a prefix of another, and none is another with the active marker appended, so
+       a row's text cannot stand for two conversations. */
+    strcpy( gSess[ 0 ], "first greeting" );
+    strcpy( gSess[ 1 ], getenv( "ATUI_ACCENT" ) != 0
+                            ? kAccentRow : "refactor the parser and its tests" );
+    strcpy( gSess[ 2 ], "quit" );
+    for( i = 3; i < kSessMax; ++i )
+        sprintf( gSess[ i ], "seed %d", i + 1 );
+
+    gSessCount = want;
+    gSessActive = getenv( "ATUI_SESS_ACTIVE" ) != 0
+                      ? atoi( getenv( "ATUI_SESS_ACTIVE" ) ) : 0;
+    if( gSessActive < 0 || gSessActive >= gSessCount )
+        gSessActive = 0;
+
+    /* Past the seeded rows, so a generated title cannot collide with a seeded one --
+       next_ in the real store is the number the next auto title carries. */
+    gSessNextAuto = (unsigned long) ( gSessCount + 1 );
+}
+
+/* The one thing a run may do from the watch loop: take a conversation out of the
+   store while the dialog is looking at it.  The rows are rebuilt only after a verb,
+   so the list keeps showing the numbers it read at the last refill -- which is the
+   only way to see what the ordinal-in-the-label identity costs. */
+static void sessCutForWatch( int index )
+{
+    sessSeed();
+    if( index < 0 || index >= gSessCount )
+        {
+        say( "sessions: cut refused, no index %d\n", index );
+        return;
+        }
+    say( "sessions: [%s] cut from outside the dialog\n", gSess[ index ] );
+    memmove( &gSess[ index ], &gSess[ index + 1 ],
+             (size_t) ( gSessCount - index - 1 ) * sizeof( gSess[ 0 ] ) );
+    --gSessCount;
+    if( gSessCount < 1 )
+        {
+        strcpy( gSess[ 0 ], "Session 99" );
+        gSessCount = 1;
+        gSessActive = 0;
+        return;
+        }
+    if( index < gSessActive )
+        --gSessActive;
+    else if( gSessActive >= gSessCount )
+        gSessActive = gSessCount - 1;
+}
+
+extern "C" {
+
+int pmSessionsCount( void )
+{
+    sessSeed();
+    return gSessCount;
+}
+
+int pmSessionsActive( void )
+{
+    sessSeed();
+    return gSessActive;
+}
+
+const char *pmSessionsLabel( int i )
+{
+    sessSeed();
+    gSessLabel[ 0 ] = '\0';
+    if( i < 0 || i >= gSessCount )
+        return gSessLabel;
+    sprintf( gSessLabel, "%d. %s", i + 1, gSess[ i ] );
+    if( i == gSessActive )
+        strcat( gSessLabel, "   <- here" );
+    return gSessLabel;
+}
+
+const char *pmSessionsMenuLabel( int i )
+{
+    int c;
+
+    sessSeed();
+    gSessMenu[ 0 ] = '\0';
+    if( i < 0 || i >= gSessCount )
+        return gSessMenu;
+    sprintf( gSessMenu, "%d. %s", i + 1, gSess[ i ] );
+    /* pmSessionsMenuLabel flattens tildes because a menu engine eats them; this
+       front has no native menu, so the function exists to be answered rather than
+       called -- but it answers the same way, since the harness is what a future
+       front would be measured against. */
+    for( c = 0; gSessMenu[ c ] != '\0'; ++c )
+        if( gSessMenu[ c ] == '~' )
+            gSessMenu[ c ] = '-';
+    return gSessMenu;
+}
+
+void pmMenuSessionChosen( unsigned index )
+{
+    /* No native menu on this front, so nothing should ever arrive here.  It answers
+       anyway -- loudly -- because "nothing calls it" is a claim about a driver that a
+       log line can keep honest. */
+    say( "sessions: menu pick %u, which this front has no menu to make\n",
+         (unsigned) index );
+}
+
+int pmSessionsNew( const char *title )
+{
+    char given[ 96 ];
+
+    sessSeed();
+    if( gSessBusy )
+        {
+        say( "sessions: new refused, a reply is in flight\n" );
+        return pmSessBusy;
+        }
+    if( gSessCount >= kSessMax )
+        {
+        say( "sessions: new refused, %d is what this keeps\n", kSessMax );
+        return pmSessFull;
+        }
+    sessTrim( title != 0 ? title : "", given );
+    if( given[ 0 ] == '\0' )
+        {
+        sprintf( gSess[ gSessCount ], "Session %lu", gSessNextAuto );
+        ++gSessNextAuto;
+        }
+    else
+        strcpy( gSess[ gSessCount ], given );
+    /* New means "and I want to be in it": the switch is part of the verb here too,
+       because a new conversation nobody moved into is the bug users blame the app for. */
+    say( "sessions: added [%d] [%s], was %d seat(s)\n",
+         gSessCount, gSess[ gSessCount ], gSessCount );
+    ++gSessCount;
+    gSessActive = gSessCount - 1;
+    return pmSessOK;
+}
+
+int pmSessionsRename( int i, const char *title )
+{
+    char given[ 96 ];
+
+    sessSeed();
+    if( i < 0 || i >= gSessCount )
+        {
+        say( "sessions: rename refused, no index %d\n", i );
+        return pmSessNoRow;
+        }
+    sessTrim( title != 0 ? title : "", given );
+    if( given[ 0 ] == '\0' )
+        {
+        say( "sessions: rename %d refused, the title is blank\n", i );
+        return pmSessNoTitle;
+        }
+    say( "sessions: renamed [%d] [%s] -> [%s]\n", i, gSess[ i ], given );
+    strcpy( gSess[ i ], given );
+    return pmSessOK;
+}
+
+int pmSessionsDelete( int i )
+{
+    sessSeed();
+    if( gSessBusy )
+        {
+        say( "sessions: delete refused, a reply is in flight\n" );
+        return pmSessBusy;
+        }
+    if( i < 0 || i >= gSessCount )
+        {
+        say( "sessions: delete refused, no index %d\n", i );
+        return pmSessNoRow;
+        }
+    say( "sessions: deleting [%d] [%s] of %d\n", i, gSess[ i ], gSessCount );
+    memmove( &gSess[ i ], &gSess[ i + 1 ],
+             (size_t) ( gSessCount - i - 1 ) * sizeof( gSess[ 0 ] ) );
+    --gSessCount;
+    if( gSessCount < 1 )
+        {
+        /* Never empty: the seat resets to a fresh auto-titled conversation. */
+        sprintf( gSess[ 0 ], "Session %lu", gSessNextAuto );
+        ++gSessNextAuto;
+        gSessCount = 1;
+        gSessActive = 0;
+        say( "sessions: the last one went, the seat reset to [%s]\n", gSess[ 0 ] );
+        return pmSessOK;
+        }
+    if( i < gSessActive )
+        --gSessActive;
+    else if( gSessActive >= gSessCount )
+        gSessActive = gSessCount - 1;
+    say( "sessions: %d seat(s) left, active %d [%s]\n",
+         gSessCount, gSessActive, gSess[ gSessActive ] );
+    return pmSessOK;
+}
+
+int pmSessionsSwitch( int i )
+{
+    sessSeed();
+    if( i < 0 || i >= gSessCount )
+        {
+        say( "sessions: switch refused, no index %d\n", i );
+        return pmSessNoRow;
+        }
+    if( gSessBusy )
+        {
+        say( "sessions: switch to %d refused, a reply is in flight\n", i );
+        return pmSessBusy;
+        }
+    if( i == gSessActive )
+        {
+        say( "sessions: switch to the session already looked at (%d)\n", i );
+        return pmSessOK;
+        }
+    say( "sessions: switch %d [%s], was %d [%s]\n",
+         i, gSess[ i ], gSessActive, gSess[ gSessActive ] );
+    gSessActive = i;
+    ++gSessMoves;
+    return pmSessOK;
+}
+
+} /* extern "C" */
+
+/* The store printed on both sides of a run.  Every verb here changes the store where
+   it stands -- New, Rename, Delete all persist on the spot, and Switch is the one that
+   only moves the seat -- so the store is the evidence, and the pair of prints is what
+   tells a verb that worked from a button that only repainted. */
+static void saySessions( const char *when )
+{
+    int i, count, active;
+
+    /* Every number is taken into a local before the line is printed, because Borland
+       pushes arguments right-to-left and `say(..., pmSessionsCount(), gSessNextAuto)`
+       reads the global *before* the call that seeds the store has run: the first print
+       of a run then reported next-auto as 1, the static initializer's value, while the
+       second reported the truth.  A log line that changes between the two sides of a
+       run that changed nothing is the exact thing this rig exists not to produce. */
+    sessSeed();
+    count = gSessCount;
+    active = gSessActive;
+    say( "sessions: %s -- %d seat(s), active %d [%s], %d move(s), next auto %lu\n",
+         when, count, active, active >= 0 ? gSess[ active ] : "",
+         gSessMoves, gSessNextAuto );
+    for( i = 0; i < count; ++i )
+        {
+        /* The label as well as the title: the front reads the label, so a run should
+           be able to see the number and the marker it read, not just the title it was
+           derived from. */
+        strcpy( gSessEcho, pmSessionsLabel( i ) );
+        say( "sessions: %s [%d] title [%s] label [%s]\n", when, i, gSess[ i ],
+             gSessEcho );
+        }
+}
+
 class TvHello : public TApplication
 {
 
@@ -1210,6 +1541,9 @@ struct DismissWhat
     int push2;        // second push button, pressed after the first: a verb on a verb
     int rename;       // provider index the harness renames mid-run
     int renameAt;     // ...at this many ms (-1: never)
+    int cut;          // session index the harness removes mid-run: a stale row ordinal
+    int cutAt;        // ...at this many ms (-1: never)
+    int row2;         // row selected again between the two verbs (-1: keep none)
     int action;
     };
 
@@ -1220,7 +1554,7 @@ static const int kWatchMs = 5 * 60 * 1000;
 
 static DismissWhat watchWhat =
     { "atui - About", 3000, -1, -1, -1, 0, -1, -1, -1, -1, 0, -1, -1, -1, 0, -1,
-      -1, -1, kDismissClose };
+      -1, -1, -1, -1, -1, kDismissClose };
 static FILE *watchLog = 0;
 
 static void watchNote( const char *what, int elapsed )
@@ -1597,8 +1931,30 @@ static void clickPushButton( HWND dlg, int which, int elapsed )
     PostMessage( ctl, BM_CLICK, 0, 0 );
 }
 
-/* Which of a dialog's checkboxes is which, by style rather than by control number,
- * for the reason given above the radio-button finder two screens up. */
+/* Select a list row again, between two verbs.  Same two messages the first selection
+ * posts -- LB_SETCURSEL plus the LBN_SELCHANGE a click would have sent, with the id
+ * read off the window -- for all the reasons recorded at the first selection, and a
+ * reason of its own for existing separately: a dialog that rebuilds its rows after a
+ * verb has no selection to carry into the next one, so "delete this row, then switch
+ * to what that row became" needs the row chosen twice.  That sequence is the only way
+ * to see whether a refill renumbered the rows the way the store did. */
+static void selectRowAgain( HWND dlg, int list, int row, int elapsed )
+{
+    HWND box = nthListBox( dlg, list );
+    char text[ 80 ];
+
+    if( box == 0 )
+        {
+        watchNote( "row2: no such list box", elapsed );
+        return;
+        }
+    SendMessage( box, LB_SETCURSEL, (WPARAM) row, 0 );
+    PostMessage( dlg, WM_COMMAND,
+                 MAKEWPARAM( (int) GetWindowLong( box, GWL_ID ), LBN_SELCHANGE ),
+                 (LPARAM) box );
+    sprintf( text, "list %d row %d selected again, LBN_SELCHANGE posted", list, row );
+    watchNote( text, elapsed );
+}
 static HWND nthCheckBox( HWND dlg, int n )
 {
     HWND ctl = 0;
@@ -1909,6 +2265,7 @@ static DWORD WINAPI dismissThread( void *argp )
     int seen = 0, done = 0, gone = 0;
     int touched = 0;
     int renamed = 0;
+    int cut = 0;
     HWND lastDlg = 0;
 
     for( int elapsed = 0; elapsed < until && !done; elapsed += 50 )
@@ -1956,6 +2313,17 @@ static DWORD WINAPI dismissThread( void *argp )
             renamed = 1;
             provRenameForWatch( what.rename );
             watchNote( "the store's provider was renamed from outside", elapsed );
+            }
+
+        /* The same trick for a store whose rows carry their own identity: removing a
+         * conversation from underneath the Sessions list leaves every later row
+         * quoting a number the store no longer means, and the dialog cannot see it
+         * until it refills -- which it does only after a verb. */
+        if( dlg != 0 && what.cutAt >= 0 && !cut && elapsed >= what.cutAt )
+            {
+            cut = 1;
+            sessCutForWatch( what.cut );
+            watchNote( "a session was cut from outside the dialog", elapsed );
             }
 
         if( dlg != 0 && what.action != kDismissWatch && elapsed >= what.ms )
@@ -2020,6 +2388,8 @@ static DWORD WINAPI dismissThread( void *argp )
              * and then make it active, refresh and then accept what came back, delete
              * the one that was active and see which row the dialog lands on.  Two runs
              * cannot say those, since a run starts from the seeded store. */
+            if( what.row2 >= 0 )
+                selectRowAgain( dlg, what.list, what.row2, elapsed );
             if( what.push2 >= 0 )
                 clickPushButton( dlg, what.push2, elapsed );
             if( what.ask >= 0 )
@@ -2153,6 +2523,23 @@ static DismissWhat dismissFromEnv( const char *title )
     what.renameAt = getenv( "ATUI_RENAME_MS" ) != 0
                         ? atoi( getenv( "ATUI_RENAME_MS" ) )
                         : (what.rename >= 0 ? 500 : -1);
+    /* Take a session out of the store mid-run.  The rows of the Sessions list are
+       rebuilt only after a verb, so this is how a row whose ordinal has gone stale is
+       made: the list still says "3." while the store has three fewer rows than that
+       claim needs.  ATUI_CUT_MS defaults to half a second in, which is after the
+       dialog has filled itself and before the press at what.ms. */
+    what.cut = getenv( "ATUI_SESS_CUT" ) != 0
+                   ? atoi( getenv( "ATUI_SESS_CUT" ) ) : -1;
+    what.cutAt = getenv( "ATUI_CUT_MS" ) != 0
+                     ? atoi( getenv( "ATUI_CUT_MS" ) )
+                     : (what.cut >= 0 ? 500 : -1);
+    /* A row chosen again between the two verbs.  Needed for any dialog that drops its
+       selection when a verb rebuilds the rows -- which the Sessions box does, its
+       PM twin does, and the tvision one does -- because the interesting question is
+       what the *renumbered* row now means, and a run that never selects twice cannot
+       ask it. */
+    what.row2 = getenv( "ATUI_DISMISS_ROW2" ) != 0
+                    ? atoi( getenv( "ATUI_DISMISS_ROW2" ) ) : -1;
     what.action = action == 0                             ? kDismissClose
                 : strcmp( action, "ok" ) == 0             ? kDismissOK
                 : strcmp( action, "none" ) == 0           ? kDismissWatch
@@ -2409,6 +2796,32 @@ static void runApp()
             say( "kit: providers() answered %d (%s)\n", answered,
                  kitAnswer( answered ) );
             sayProviders( "after" );
+            }
+        }
+
+    /* The Sessions box, over the table above.  Its verbs persist or move things where
+     * they stand and only a refusal leaves nothing, so the store is printed on both
+     * sides of the run; and unlike the providers editor its default button is a verb
+     * with a refusal path -- Switch says no while the box stays open, which is the one
+     * shape a kit return value cannot describe (the box was shown either way) and the
+     * store print is what shows whether the seat moved.
+     *
+     * For a run command, the push buttons in template order: New 0, Rename 1, Delete
+     * 2, Switch 3, Cancel 4.  Switch is also what ATUI_DISMISS_ACTION=ok posts, and
+     * saying it twice on purpose is the difference between "the button worked" and
+     * "the default button worked". */
+    if( getenv( "ATUI_SESSIONS" ) != 0 )
+        {
+        say( "kit: sessions=%s\n",
+             gPmDialogs != 0 && gPmDialogs->sessions != 0 ? "yes" : "no" );
+        saySessions( "before" );
+        if( gPmDialogs != 0 && gPmDialogs->sessions != 0 )
+            {
+            dismissDialogLater( dismissFromEnv( "atui - Sessions" ) );
+            const int answered = gPmDialogs->sessions();
+            say( "kit: sessions() answered %d (%s)\n", answered,
+                 kitAnswer( answered ) );
+            saySessions( "after" );
             }
         }
 
