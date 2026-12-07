@@ -10,6 +10,9 @@
 #   tools/bcc/bcc-run.sh gui-probe [tools/bcc/probe_winui.cpp]  # a Win32 GUI image: -tW, run, show its log
 #   tools/bcc/bcc-run.sh res-probe [probe_res]        # .rc -> .res -> image -> live dialog
 #   tools/bcc/bcc-run.sh gui-build [tools/bcc/tvhello.cpp]      # the classic layer + an app as a windowed image, run it
+#   tools/bcc/bcc-run.sh gui-app                                # the same, with src/ in it: atui.exe in a window
+#         (BCC_NET=1 also links src/net and ws32.lib; off by default, and see the
+#         case for why the two images do not share an object cache)
 #
 # Why wine rather than the Windows box: bcc32 through the remote shell costs
 # seconds per file and every measurement is a round trip; here the compiler is
@@ -275,6 +278,62 @@ case "${1:-}" in
         echo "(the probe wrote nothing -- it did not reach WinMain)"
     fi
     ;;
+  gui-app)
+    # atui itself in a window: everything gui-build assembles, with the program in
+    # the link instead of the harness.  On OS/2 this shape is old news -- build.cmd's
+    # pmexe links the same application objects its console image does, with the
+    # driver-swapped library, because THardwareInfo is the seam and the program does
+    # not know which front it is under.  On Windows every image this project has
+    # built so far has been the front without the program (tvhello), so this target
+    # exists to find out what that costs.
+    #
+    # Two images, two object caches, and not for speed.  The layer is compiled into
+    # both under different defines -- ATUI_HAVE_NETWORK among them -- and a cache
+    # keyed by file name would happily answer one image's request with an object
+    # compiled for the other.  $OUT/appo is the program's; $OUT/guio stays the
+    # harness's.
+    #
+    # Network off by default: the sweep compiles src/net with Borland, but no Borland
+    # image has ever linked it, and the questions the first window asks -- does the
+    # grid come up, do keys arrive, what did the front do about the status line and
+    # the prompt -- have no socket in them.
+    #
+    # "Network off" is not "no src/net".  providers(), the settings singleton that the
+    # settings file, the Providers dialog and the model list all read, lives in
+    # src/net/provider.cpp and has no transport in it: the linker said so in eight
+    # lines the first time this target left that directory out of the link.  So the net
+    # objects go in either way, and ATUI_HAVE_NETWORK decides only what the program
+    # asks of them.
+    #
+    # The CRT is the static multithreaded one, for two reasons the linker gave rather
+    # than two this comment could have invented: __beginthreadNT and __endthread, which
+    # src/core/thread_win.cpp calls, and __stl_tree_mutex, which src/settings/ini.cpp
+    # needs, are in cw32mt.lib and not in cw32.lib (grep of C:\BC5\LIB for all three
+    # names).  A side effect is that the image carries its C runtime rather than asking
+    # for Borland's DLL, which is the friendlier shape for an era target -- stated as a
+    # shape, not as a Win98 claim, since that one is a target measurement.
+    shift
+    entry=${1:-tools/bcc/winentry.c}
+    [ -z "${BCC_NET:-}" ] && export BCC_NET=0
+    export BCC_GUI_OUT=${BCC_GUI_OUT:-$OUT/appo}
+    export BCC_EXE_NAME=${BCC_EXE_NAME:-atui}
+    export BCC_CRT=${BCC_CRT:-cw32mt.lib}
+    # The program plus exactly one backend for each of the two platform seams
+    # (screen.h's capture and appman.h's hands): the _none ones, because there is no
+    # Windows backend for either yet and screen_none.cpp is what answers when no
+    # ATUI_HAVE_* is defined.  The other backends compile to nothing on this target,
+    # and leaving them out of the list is cheaper than trusting that.
+    export BCC_EXTRA_SRCS=${BCC_EXTRA_SRCS:-'src/main.cpp src/core/*.cpp src/tui/*.cpp src/tools/*.cpp src/settings/*.cpp src/net/*.cpp src/platform/screen.cpp src/platform/bmpout.cpp src/platform/screen_none.cpp src/platform/appman.cpp src/platform/appman_none.cpp'}
+    if [ "$BCC_NET" = 1 ]; then
+        # The socket library this installation ships is named ws2_32.lib: there is no
+        # ws32.lib or wsock32.lib in C:\BC5\LIB, which is the first thing a real
+        # network link has to agree with.  Untravelled so far -- nothing has linked a
+        # socket with Borland yet -- so the name is from the directory, not a build.
+        export BCC_LINK_LIBS="${BCC_LINK_LIBS:-} ws2_32.lib"
+    fi
+    echo "gui-app: network $([ "$BCC_NET" = 1 ] && echo on || echo off), objects in $BCC_GUI_OUT, entry $entry"
+    exec "$0" gui-build "$entry"
+    ;;
   gui-build)
     # Compile and link a Win32 GUI image: the classic tvision layer plus one
     # application file, every translation unit marked ATUI_WINUI.  hardware.h
@@ -298,9 +357,22 @@ case "${1:-}" in
     shift
     app=${1:-tools/bcc/tvhello.cpp}
     [ -f "$ROOT/$app" ] || { echo "not in tree: $app"; exit 2; }
-    base=$(basename "$app" .cpp)
+    # Not `basename $app .cpp`: the entry of a GUI image is a .c file (winentry.c,
+    # whose whole job needs C), and a strip that misses the extension names the exe
+    # "winentry.c.exe".  The name is then overridable, because the entry file and the
+    # program are not the same thing: the entry of the application image is a shim and
+    # the program is atui.
+    base=$(basename "$app"); base=${base%.*}
+    [ -n "${BCC_EXE_NAME:-}" ] && base=$BCC_EXE_NAME
     GUO=${BCC_GUI_OUT:-$OUT/guio}
     mkdir -p "$GUO" "$GUO/run"
+
+    # An image can be more than the layer plus one file: gui-app passes the program
+    # here, as repo-relative globs, and they go through the same compile-and-cache
+    # loop as the layer.  Globs rather than a file list because the set is a
+    # directory's contents plus two named exceptions, and naming forty files in a
+    # shell script is forty ways to be out of date against CMakeLists.txt.
+    extra=${BCC_EXTRA_SRCS:-}
 
     # A windowed image is not a console program: no _CONSOLE, and the mark that
     # picks the front.
@@ -311,10 +383,13 @@ case "${1:-}" in
     # including file's own directory first -- which for hardwwin.cpp is winui.
     GCOPTS="-3 -Od -w- $INC -I$(wpath "$ROOT/tvision/source/tvision") $GDEF ${BCC_FLAGS:-}"
 
-    # Any header newer than the stamp invalidates every object.
-    if [ ! -f "$GUO/.stamp" ] || [ -n "$(find "$ROOT/tvision/include" \
-         "$ROOT/tvision/source" "$ROOT/compat/bcc/include" "$ROOT/utfcpp/source" \
-         "$ROOT/tools/bcc" -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
+    # Any header newer than the stamp invalidates every object.  src/ joins the watch
+    # list only for an image that compiles src/: the harness pays nothing for the
+    # program's headers, and the program's objects are never served from a cache that
+    # has not seen them.
+    stampdirs="$ROOT/tvision/include $ROOT/tvision/source $ROOT/compat/bcc/include $ROOT/utfcpp/source $ROOT/tools/bcc"
+    [ -n "$extra" ] && stampdirs="$stampdirs $ROOT/src"
+    if [ ! -f "$GUO/.stamp" ] || [ -n "$(find $stampdirs -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
         echo "gui-build: header change (or no stamp): compiling the whole layer"
         rm -f "$GUO"/*.obj
         touch "$GUO/.stamp"
@@ -334,12 +409,42 @@ case "${1:-}" in
     for f in "$ROOT"/tvision/source/winui/*.cpp; do
         srcs="$srcs $f"
     done
+    # The program, when this image is the program.  Expanded from $ROOT so the
+    # globs are the same set on every host, and dropped with a word if a glob
+    # matches nothing -- a silently missing directory is how an image ends up
+    # without a feature and still links (the linker only takes what it needs, and
+    # "needs" is generous when nothing references it).
+    if [ -n "$extra" ]; then
+        extrapaths=""
+        for f in $(cd "$ROOT" && ls $extra 2>/dev/null); do
+            extrapaths="$extrapaths $ROOT/$f"
+        done
+        # The count is printed rather than trusted: a glob that matches nothing
+        # because a directory was renamed is otherwise indistinguishable from a
+        # build that decided not to include it, and this image is the one place
+        # "it linked anyway" means nothing.
+        echo "extra sources: $(echo $extrapaths | wc -w)"
+        srcs="$srcs$extrapaths"
+    fi
     srcs="$srcs $ROOT/$app"
 
-    n=0; ok=0; objs=""; appobj=""
+    n=0; ok=0; objs=""; appobj=""; objnames=""
     for f in $srcs; do
         obj="g_$(basename "$(dirname "$f")")_$(basename "$f" .cpp).obj"
         if [ "$f" = "$ROOT/$app" ]; then obj="app_$base.obj"; fi
+        # One object name to one source file.  The names are a directory and a base
+        # name, so two source directories with the same last element would land on one
+        # .obj and the second compile would overwrite the first -- and with a cache in
+        # the way, which one wins depends on what was compiled when.  None of the eight
+        # directories this image draws from collide today (tvision, winui, src, core,
+        # tui, tools, settings, platform); the guard is there so that the ninth is a
+        # message rather than a heisenbug, and it cost nothing once the file list
+        # stopped being one directory and one file.
+        case " $objnames " in *" $obj "*)
+            echo "gui-build: two sources both answer for $obj: $f" >&2
+            exit 1 ;;
+        esac
+        objnames="$objnames $obj"
         if [ -f "$GUO/$obj" ] && [ -z "$(find "$f" -newer "$GUO/$obj")" ]; then
             ok=$((ok+1))
         else
@@ -414,8 +519,9 @@ case "${1:-}" in
         printf -- '-c -Tpe -aa -L%s %s\\c0w32.obj' "$BCC_LIB_WIN" "$BCC_LIB_WIN"
         printf ' %s' "$appobj"
         for obj in $objs; do printf ' %s' "$obj"; done
-        printf ', %s, , cw32.lib import32.lib, , %s\r\n' \
-               "$(wpath "$GUO/$base.exe")" "$(wpath "$GUO/dialogs.res")"
+        printf ', %s, , %s import32.lib%s, , %s\r\n' \
+               "$(wpath "$GUO/$base.exe")" "${BCC_CRT:-cw32.lib}" "${BCC_LINK_LIBS:-}" \
+               "$(wpath "$GUO/dialogs.res")"
     } > "$GUO/link_$base.rsp"
     ( cd "$GUO" && wine "$TLINK32" "@link_$base.rsp" > "$GUO/link.log" 2>&1 ); rc=$?
     noise < "$GUO/link.log"
@@ -440,7 +546,19 @@ case "${1:-}" in
         echo "gui-build: linked, but the template's caption is not in the image" >&2
         exit 1
     fi
-    echo "sha256: $(sha256sum "$GUO/$base.exe" | cut -d' ' -f1)"
+    # The image's fingerprint, with a warning attached because it invites a
+    # comparison.  Two links of the SAME objects, seconds apart, differ in ten bytes of
+    # this file (measured with cmp -l after a second no-change gui-build): one at 0x10a,
+    # inside the PE header's TimeDateStamp at 0x108, and nine more at a 24-byte pitch
+    # from 378885 on, all of them the same byte going from 0x5a to 0x89 -- which is what
+    # a time-derived value looks like where the linker repeats it.  Size matched, and
+    # everything else matched, so a mismatch between two shas of one source means
+    # nothing at all, and neither does a match.  What identifies an image's source here
+    # is the set of objects it was linked from and the log it produces; this number
+    # identifies the link, which is why the dialog measurements are compared by log
+    # bytes rather than by image bytes, and why "wine's image and the target's have
+    # different shas" was never the evidence it looked like.
+    echo "sha256: $(sha256sum "$GUO/$base.exe" | cut -d' ' -f1)  (of this link, not of its source)"
 
     # Run it in a directory of its own: a GUI image's logs land in its working
     # directory, and the timeout is because it sits in the window's message loop
@@ -448,15 +566,27 @@ case "${1:-}" in
     # given by path and the working directory is the run directory, so the logs
     # are not written next to the image: what ran and where it wrote are two
     # different things and the script should not blur them.
+    #
+    # stdout and stderr go to a file rather than to /dev/null, because an image that
+    # is the program rather than the harness says things through them -- the usage
+    # text, a settings complaint, a self-test that is not in this build -- and in a
+    # GUI subsystem image nobody is sure those writes land anywhere at all until
+    # somebody looks, which is the point of looking here.
     ( cd "$GUO/run" && timeout "${GUI_SECONDS:-10}" wine "$(wpath "$GUO/$base.exe")" \
-          >/dev/null 2>&1 )
-    echo "--- tvhello.log:"
-    [ -f "$GUO/run/$base.log" ] && tr -d '\r' < "$GUO/run/$base.log" || echo "(none)"
-    echo "--- hardwwin.log:"
-    if [ -f "$GUO/run/hardwwin.log" ]; then
-        tr -d '\r' < "$GUO/run/hardwwin.log"
+          > run.out 2>&1 )
+    for lg in winentry.log "$base.log" hardwwin.log; do
+        echo "--- $lg:"
+        if [ -f "$GUO/run/$lg" ]; then
+            tr -d '\r' < "$GUO/run/$lg"
+        else
+            echo "(none)"
+        fi
+    done
+    echo "--- stdout and stderr:"
+    if [ -s "$GUO/run/run.out" ]; then
+        tr -d '\r' < "$GUO/run/run.out" | head -40
     else
-        echo "(the driver wrote nothing: it did not reach its constructor)"
+        echo "(nothing, which for a GUI image is normal and says nothing about the window)"
     fi
     ;;
   sweep)
