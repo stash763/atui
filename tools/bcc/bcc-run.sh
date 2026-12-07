@@ -419,6 +419,17 @@ case "${1:-}" in
     } > "$GUO/link_$base.rsp"
     ( cd "$GUO" && wine "$TLINK32" "@link_$base.rsp" > "$GUO/link.log" 2>&1 ); rc=$?
     noise < "$GUO/link.log"
+    # Existence is not success, and this is the check that used to be missing.
+    # Measured: with seven pmSessions* functions absent from the image, tlink32
+    # printed seven "Unresolved external" lines, exited non-zero, AND wrote a
+    # 380928-byte .exe -- which is the worst shape a build step can have, because a
+    # test on the result runs, looks normal, and dies only when the missing thing is
+    # reached.  So the linker's own report decides, not its output file.
+    if grep -qE '^ ?(Error|Fatal) ' "$GUO/link.log"; then
+        echo "gui-build: the link reported errors (rc $rc); the image is not usable" >&2
+        exit 1
+    fi
+    [ "$rc" != 0 ] && { echo "gui-build: tlink32 exited $rc with no message"; exit 1; }
     [ ! -f "$GUO/$base.exe" ] && { echo "gui-build: no image produced (rc $rc)"; exit 1; }
     echo "linked $GUO/$base.exe ($(wc -c < "$GUO/$base.exe") bytes)"
     # The resource is in there: the dialog caption is a UTF-16 string in the image,
