@@ -14,6 +14,14 @@
 #         (BCC_NET=1 also links src/net and ws32.lib; off by default, and see the
 #         case for why the two images do not share an object cache)
 #
+# Two knobs say who runs and where:
+#
+#   BCC_NATIVE=1  run the tools directly instead of under wine, for a build ON a
+#                 Windows box (Git for Windows' bash, BC5's own programs, paths
+#                 through cygpath).  BCC_OUT defaults to $HOME/bccobj there.
+#   BCC_RUN=0     build and stop: for the image that is going to be started,
+#                 watched and stopped from outside this script.
+#
 # Why wine rather than the Windows box: bcc32 through the remote shell costs
 # seconds per file and every measurement is a round trip; here the compiler is
 # a local process and its headers are grep-able files.  Wine runs the *compiler*
@@ -46,11 +54,29 @@ BCC_INCLUDE_WIN=${BCC_INCLUDE_WIN:-'C:\BC5\INCLUDE'}
 BCC_LIB_WIN=${BCC_LIB_WIN:-'C:\BC5\LIB'}
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=${BCC_OUT:-/tmp/bccobj}
-mkdir -p "$OUT"
 
-# Z: is wine's view of the unix root, so the tree needs no copying.
-wpath() { echo "Z:\\${1#/}" | sed 's#/#\\#g'; }
+# Two hosts, one build.  The default host runs the Windows tools under wine, and
+# Z: is wine's view of the unix root, so the tree needs no copying.  The same
+# script can also drive a build ON a Windows box: Git for Windows ships a bash,
+# BC5's tools are native Win32 programs, and everything this script needs --
+# find, cygpath, sha256sum, timeout -- is in that bash.  BCC_NATIVE=1 selects it.
+#
+# One script rather than a second file, because two descriptions of one build is
+# how a target measurement stops being a measurement of what wine measured: every
+# flag, every object-name rule and every "delete the object before the compiler
+# runs" in here has a story, and a port written for the box would carry none of
+# them and drift from the day it was copied.
+NATIVE=${BCC_NATIVE:-0}
+if [ "$NATIVE" = 1 ]; then
+    WINE=                                   # no wine between bash and tlink32
+    OUT=${BCC_OUT:-$HOME/bccobj}
+    wpath() { cygpath -w "$1"; }
+else
+    WINE=wine
+    OUT=${BCC_OUT:-/tmp/bccobj}
+    wpath() { echo "Z:\\${1#/}" | sed 's#/#\\#g'; }
+fi
+mkdir -p "$OUT"
 
 # compat/bcc/include goes first: it owns header names this installation does
 # not have (<cstdio>, <mutex>) and replaces the two it has but which declare
@@ -130,7 +156,7 @@ compile_one() {
     # a statement about the past.  Delete it so the check below means this
     # compile produced it.
     rm -f "$OUT/$2"
-    ( cd "$dir" && wine "$BCC32" $FLAGS "-o$(wpath "$OUT/$2")" "$name" > "$OUT/cur.log" 2>&1 )
+    ( cd "$dir" && $WINE "$BCC32" $FLAGS "-o$(wpath "$OUT/$2")" "$name" > "$OUT/cur.log" 2>&1 )
     local rc=$?
     # The positive check is the object.  A compiler that was never found -- wrong
     # WINEPREFIX, and the default ~/.wine has no Borland in it -- prints no Error
@@ -158,10 +184,10 @@ case "${1:-}" in
     shift
     f=$1
     base=$(basename "$f" .cpp)
-    ( cd "$OUT" && wine "$BCC32" -e"$base.exe" $COPTS "$(wpath "$f")" > cur.log 2>&1 ); rc=$?
+    ( cd "$OUT" && $WINE "$BCC32" -e"$base.exe" $COPTS "$(wpath "$f")" > cur.log 2>&1 ); rc=$?
     noise < "$OUT/cur.log"
     if [ "$rc" = 0 ] && [ -f "$OUT/$base.exe" ]; then
-        ( cd "$OUT" && wine "$base.exe" 2>&1 )
+        ( cd "$OUT" && $WINE "$base.exe" 2>&1 )
     fi
     exit $rc
     ;;
@@ -183,7 +209,7 @@ case "${1:-}" in
     f=${1:-tools/bcc/probe_winui.cpp}
     base=$(basename "$f" .cpp)
     rm -f "$OUT/$base.exe" "$OUT/$base.log"
-    ( cd "$OUT" && wine "$BCC32" -tW -e"$base.exe" $COPTS \
+    ( cd "$OUT" && $WINE "$BCC32" -tW -e"$base.exe" $COPTS \
           "$(wpath "$ROOT/$f")" > cur.log 2>&1 ); rc=$?
     noise < "$OUT/cur.log"
     # The positive check is the image, same rule as a compile: no errors and no
@@ -193,7 +219,7 @@ case "${1:-}" in
         exit 1
     fi
     echo "linked $OUT/$base.exe ($(wc -c < "$OUT/$base.exe") bytes)"
-    ( cd "$OUT" && timeout "${GUI_PROBE_SECONDS:-8}" wine "$base.exe" >/dev/null 2>&1 )
+    ( cd "$OUT" && timeout "${GUI_PROBE_SECONDS:-8}" $WINE "$base.exe" >/dev/null 2>&1 )
     echo "--- $base.log:"
     if [ -f "$OUT/$base.log" ]; then
         tr -d '\r' < "$OUT/$base.log"
@@ -237,7 +263,7 @@ case "${1:-}" in
     mkdir -p "$GUO"
     rm -f "$GUO/$base.res" "$GUO/$base.exe" "$GUO/probe_res.log"
 
-    ( cd "$GUO" && wine "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
+    ( cd "$GUO" && $WINE "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
           -fo"$base.res" "$(wpath "$ROOT/tools/bcc/$base.rc")" > "rc_$base.log" 2>&1 )
     [ -f "$GUO/$base.res" ] || { echo "res-probe: brcc32 produced no .res:"; tr -d '\r' < "$GUO/rc_$base.log" | tail -8; exit 1; }
     echo "brcc32: $base.res ($(wc -c < "$GUO/$base.res") bytes)"
@@ -246,7 +272,7 @@ case "${1:-}" in
     # deleted first for the reason gui-build states: an object from a previous run
     # makes "the object exists" a statement about the past.
     rm -f "$GUO/$base.obj"
-    ( cd "$ROOT/tools/bcc" && wine "$BCC32" -c -3 -Od -w- $INC \
+    ( cd "$ROOT/tools/bcc" && $WINE "$BCC32" -c -3 -Od -w- $INC \
           "-o$(wpath "$GUO/$base.obj")" "$base.cpp" > "$GUO/cc_$base.log" 2>&1 )
     if [ ! -f "$GUO/$base.obj" ]; then
         echo "res-probe: no object; compiler said:"
@@ -259,7 +285,7 @@ case "${1:-}" in
     # own references -- __startup, __ExceptInit -- come out unresolved.
     printf '@echo off\r\n"%s" -c -Tpe -aa -L%s %s\\c0w32.obj %s.obj, %s.exe, , cw32.lib import32.lib, , %s.res\r\n' \
         "$TLINK32" "$BCC_LIB_WIN" "$BCC_LIB_WIN" "$base" "$base" "$base" > "$GUO/link_$base.bat"
-    ( cd "$GUO" && wine cmd /c "link_$base.bat" > "link_$base.log" 2>&1 )
+    ( cd "$GUO"  && $WINE cmd /c "link_$base.bat" > "link_$base.log" 2>&1 )
     noise < "$GUO/link_$base.log"
     [ -f "$GUO/$base.exe" ] || { echo "res-probe: no image; linker said:"; tr -d '\r' < "$GUO/link_$base.log" | head -12; exit 1; }
     # The positive check that the resource is in there, before running anything:
@@ -270,7 +296,7 @@ case "${1:-}" in
         echo "res-probe: linked, but the caption string is not in the image" >&2
     fi
 
-    ( cd "$GUO" && timeout "${GUI_PROBE_SECONDS:-8}" wine "$base.exe" >/dev/null 2>&1 )
+    ( cd "$GUO" && timeout "${GUI_PROBE_SECONDS:-8}" $WINE "$base.exe" >/dev/null 2>&1 )
     echo "--- probe_res.log:"
     if [ -f "$GUO/probe_res.log" ]; then
         tr -d '\r' < "$GUO/probe_res.log"
@@ -455,7 +481,7 @@ case "${1:-}" in
             # note two lines up, a clean link, and a window still printing the
             # message from the version that had not compiled.
             rm -f "$GUO/$obj"
-            ( cd "$(dirname "$f")" && wine "$BCC32" -c $GCOPTS \
+            ( cd "$(dirname "$f")" && $WINE "$BCC32" -c $GCOPTS \
                   "-o$(wpath "$GUO/$obj")" "$(basename "$f")" > "$GUO/log_$obj" 2>&1 )
             rc=$?
             noise < "$GUO/log_$obj" > "$GUO/log2_$obj.txt"
@@ -491,7 +517,7 @@ case "${1:-}" in
     # goes on the include path, for dlgres.h, which the .rc and dialogs.cpp share
     # so that a control id cannot disagree with itself.
     rm -f "$GUO/dialogs.res"
-    ( cd "$GUO" && wine "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
+    ( cd "$GUO" && $WINE "$BRCC32" -i "$BCC_INCLUDE_WIN" -i "$BCC_INCLUDE_WIN\\WIN32" \
           -i "$(wpath "$ROOT/tvision/source/winui")" \
           -fodialogs.res "$(wpath "$ROOT/tvision/source/winui/dialogs.rc")" \
           > "$GUO/rc.log" 2>&1 )
@@ -523,7 +549,7 @@ case "${1:-}" in
                "$(wpath "$GUO/$base.exe")" "${BCC_CRT:-cw32.lib}" "${BCC_LINK_LIBS:-}" \
                "$(wpath "$GUO/dialogs.res")"
     } > "$GUO/link_$base.rsp"
-    ( cd "$GUO" && wine "$TLINK32" "@link_$base.rsp" > "$GUO/link.log" 2>&1 ); rc=$?
+    ( cd "$GUO" && $WINE "$TLINK32" "@link_$base.rsp" > "$GUO/link.log" 2>&1 ); rc=$?
     noise < "$GUO/link.log"
     # Existence is not success, and this is the check that used to be missing.
     # Measured: with seven pmSessions* functions absent from the image, tlink32
@@ -540,12 +566,24 @@ case "${1:-}" in
     echo "linked $GUO/$base.exe ($(wc -c < "$GUO/$base.exe") bytes)"
     # The resource is in there: the dialog caption is a UTF-16 string in the image,
     # which is a cheaper and more direct check than trusting the linker's silence.
-    if strings -el "$GUO/$base.exe" 2>/dev/null | grep -q "atui - Switch model"; then
-        echo "image: dialog template resource present"
+    # `strings -el` is the precise way to say that, and Git for Windows' bash -- the
+    # one a native build runs in -- does not carry it, so the fallback asks for the
+    # same caption with one byte between every character, which is what UTF-16 looks
+    # like to grep.  Coarser (a wildcard is not an assertion) and it says which of the
+    # two searched, because "the check passed" should name the check that passed.
+    if command -v strings >/dev/null 2>&1; then
+        found=$(strings -el "$GUO/$base.exe" 2>/dev/null | grep -c "atui - Switch model")
+        how="strings -el"
     else
-        echo "gui-build: linked, but the template's caption is not in the image" >&2
+        found=$(LC_ALL=C grep -ac 'a.t.u.i. .-. .S.w.i.t.c.h. .m.o.d.e.l.' \
+                    "$GUO/$base.exe" 2>/dev/null)
+        how="the wildcard search, no strings on this host"
+    fi
+    if [ -z "$found" ] || [ "$found" = 0 ]; then
+        echo "gui-build: linked, but the template's caption is not in the image (looked with $how)" >&2
         exit 1
     fi
+    echo "image: dialog template resource present ($how)"
     # The image's fingerprint, with a warning attached because it invites a
     # comparison.  Two links of the SAME objects, seconds apart, differ in ten bytes of
     # this file (measured with cmp -l after a second no-change gui-build): one at 0x10a,
@@ -572,7 +610,17 @@ case "${1:-}" in
     # text, a settings complaint, a self-test that is not in this build -- and in a
     # GUI subsystem image nobody is sure those writes land anywhere at all until
     # somebody looks, which is the point of looking here.
-    ( cd "$GUO/run" && timeout "${GUI_SECONDS:-10}" wine "$(wpath "$GUO/$base.exe")" \
+    #
+    # Somebody has to run it, and on a Windows box that somebody is not this script:
+    # a GUI image on the target is started with Start-Process, watched through the
+    # remote desktop and stopped from outside, so BCC_RUN=0 stops the script here and
+    # says where the image is.  Under wine the default run stays, because there is
+    # nothing else to read the window's log with.
+    if [ "${BCC_RUN:-1}" != 1 ]; then
+        echo "gui-build: BCC_RUN=0, not running it; the image is $GUO/$base.exe"
+        exit 0
+    fi
+    ( cd "$GUO/run" && timeout "${GUI_SECONDS:-10}" $WINE "$(wpath "$GUO/$base.exe")" \
           > run.out 2>&1 )
     for lg in winentry.log "$base.log" hardwwin.log; do
         echo "--- $lg:"
@@ -598,7 +646,7 @@ case "${1:-}" in
     # compiled on any target older than a C++14 standard library.
     files=$(cd "$ROOT" && ls src/*.cpp src/core/*.cpp src/tui/*.cpp src/net/*.cpp src/tools/*.cpp src/settings/*.cpp src/platform/*.cpp 2>/dev/null)
     tv=$(cd "$ROOT" && ls tvision/source/tvision/*.cpp 2>/dev/null | grep -v geninc.cpp)
-    echo "=== sweeping $(echo "$files $tv" | wc -w) files with $(basename "$BCC32") under wine ==="
+    echo "=== sweeping $(echo "$files $tv" | wc -w) files with $(basename "$BCC32")$( [ "$NATIVE" = 1 ] && echo " (native)" || echo " under wine" ) ==="
     : > "$OUT/results.txt"
     : > "$OUT/todo"
     for f in $tv;   do echo "tv  $f" >> "$OUT/todo"; done
@@ -607,7 +655,7 @@ case "${1:-}" in
     while read -r grp rel; do
       n=$((n+1))
       obj="${grp}_$(basename "$(dirname "$rel")")_$(basename "$rel" .cpp).obj"
-      ( cd "$ROOT/$(dirname "$rel")" && wine "$BCC32" $FLAGS \
+      ( cd "$ROOT/$(dirname "$rel")" && $WINE "$BCC32" $FLAGS \
             "-o$(wpath "$OUT/$obj")" "$(basename "$rel")" > "$OUT/raw_$obj.log" 2>&1 )
       rc=$?
       noise < "$OUT/raw_$obj.log" > "$OUT/log_$obj.txt"
