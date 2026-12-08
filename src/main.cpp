@@ -321,11 +321,12 @@ int usageError( const char *problem )
     return 2;
 }
 
-// Is there a terminal here to draw on?  atui is a terminal program, and pointed at a pipe
-// it paints escape sequences into it and waits for input: measured, `atui` with stdout in
-// a pipe ran until killed, and so did `atui --help` when there was no --help.  The three
-// modes above are answered before this and need no terminal, which is what makes them
-// usable from a script; the chat is not one of those modes.
+// Is there a terminal here to draw on?  A console atui is a terminal program, and pointed
+// at a pipe it paints escape sequences into it and waits for input: measured, `atui` with
+// stdout in a pipe ran until killed, and so did `atui --help` when there was no --help.
+// The three modes above are answered before this and need no terminal, which is what makes
+// them usable from a script; the chat is not one of those modes -- unless the front is a
+// window, which is asked next door and settles it before this is.
 bool terminalHere()
 {
 #if defined( __BORLANDC__ )
@@ -431,7 +432,12 @@ int main( int argc, char **argv )
         return usageError( why.c_str() );
     }
 
-    if( !terminalHere() )
+    // A windowed front is its own terminal -- keyboard, screen, all of it -- so this
+    // question is not asked of it.  See frontNeedsTerminal() in tui/app.cpp for the
+    // measurement: the windowed image at a Windows desktop with no console answered
+    // the refusal below and never made a window, while under wine it had a console
+    // handed over by the shell and looked fine.
+    if( atui::tui::frontNeedsTerminal() && !terminalHere() )
     {
         std::fprintf( stderr,
             "atui draws on a terminal, and there is not one here: it needs a keyboard on\n"

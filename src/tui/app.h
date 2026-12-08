@@ -18,6 +18,14 @@ namespace tui {
 // and `processMessage_()` is called, so nothing downstream can tell the difference.
 void setStartupMessage( const std::string &text );
 
+// Does the front this build draws on need a terminal to have been started from?
+// True for a console front, where standard input is the keyboard and the screen
+// buffer is the display; false for a windowed one, which owns both -- the fact
+// tvision already keeps as THardwareInfo::windowed().  main.cpp asks it before it
+// refuses to start, and asks it here rather than reaching into tvision itself
+// because the tui layer is what knows which front it is under.
+bool frontNeedsTerminal();
+
 int run_app();
 
 }

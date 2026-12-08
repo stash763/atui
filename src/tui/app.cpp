@@ -5659,6 +5659,18 @@ void setStartupMessage( const std::string &text )
     g_startupMessage = text;
 }
 
+// Declared in app.h.  The windowed front's answer is the one that matters: the
+// Windows 10 box showed the windowed image refusing to start with "atui draws on
+// a terminal, and there is not one here", because a GUI-subsystem process started
+// from Explorer or Start-Process has no console and its standard handles are not
+// character devices.  The same image under wine made a window, because wine had
+// handed it the console of the shell that ran it -- which is why the gate looked
+// harmless until it was measured on the machine it is meant for.
+bool frontNeedsTerminal()
+{
+    return !THardwareInfo::windowed();
+}
+
 int run_app()
 {
     // Apply persisted settings (theme + provider) before the UI is built,
