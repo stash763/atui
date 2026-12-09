@@ -40,6 +40,17 @@
      entrydrive wheelentry <up|down>    the wheel sent to the field, which is what
                                         a wheel over the prompt is, and the only
                                         way to see whether it is forwarded
+     entrydrive bar <info|down|move|up|click> <y>
+                                        the bar's own state, and its mouse
+                                        messages: what the control says when it is
+                                        pressed at y
+     entrydrive bardrag <y0> <y1> [n]   down, n moves, up: a thumb dragged in one
+                                        sender's hands
+     entrydrive vsb <code> [pos]        WM_VSCROLL straight to the frame: the
+                                        driver's switch, with the control's
+                                        hit-testing out of the way
+     entrydrive vsbmany <code> <n>     n of them in one go: a burst with no bar
+                                        and no repeat timer in the picture
 
    Text arguments are joined with single spaces, since BC5's startup splits the
    command line on them anyway.
@@ -202,7 +213,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -214,12 +225,14 @@ int main( int argc, char **argv )
         }
     entry = FindWindowExA( frame, 0, "EDIT", 0 );
     band = FindWindowExA( frame, 0, "STATIC", 0 );
-    /* Three of the commands are about the frame and work without a field: a run
-     * measuring what happens when the field could not be made must not be
+    /* The commands that act on the frame or on the bar work without a field: a
+     * run measuring what happens when the field could not be made must not be
      * stopped by the field being absent. */
     if( entry == 0 && strcmp( cmd, "click" ) != 0
         && strcmp( cmd, "framesize" ) != 0 && strcmp( cmd, "wheel" ) != 0
-        && strcmp( cmd, "close" ) != 0 && strcmp( cmd, "framechar" ) != 0 )
+        && strcmp( cmd, "close" ) != 0 && strcmp( cmd, "framechar" ) != 0
+        && strcmp( cmd, "bar" ) != 0 && strcmp( cmd, "bardrag" ) != 0
+        && strcmp( cmd, "vsb" ) != 0 && strcmp( cmd, "vsbmany" ) != 0 )
         {
         printf( "entrydrive: the frame has no entry field\n" );
         return 2;
@@ -377,6 +390,217 @@ int main( int argc, char **argv )
          * go because the application decided to end -- not because a watchdog
          * ran out of patience, which is the difference these lines can show. */
         SendMessageA( frame, WM_CLOSE, 0, 0 );
+        }
+    else if( strcmp( cmd, "bar" ) == 0 )
+        {
+        /* The transcript's bar, driven by its own mouse messages.
+         *
+         * Why messages and not the real pointer: the box's interactive session
+         * belongs to LogonUI and this host's XTEST is held by the screensaver,
+         * so no program here can move a real mouse.  What is left is to say what
+         * the mouse would say -- a WM_LBUTTONDOWN at the thumb, a few moves, a
+         * WM_LBUTTONUP -- and to treat the bar's replies as the measurement.  A
+         * bar that answers SB_THUMBTRACK with rising positions and moves the
+         * transcript with them has been shown to work, and the one thing this
+         * cannot show is that a hand finds the thumb one pixel wide; that stays
+         * owed, and it is the bar's ergonomics, not its arithmetic.
+         *
+         * The y is the bar's own client coordinate (its height is the page's),
+         * and the x is its middle: the thumb is the full width of the control. */
+        const char *what = argc > 2 ? argv[ 2 ] : "info";
+        HWND bar = FindWindowExA( frame, 0, "SCROLLBAR", 0 );
+
+        if( bar == 0 )
+            {
+            printf( "bar: the front made none\n" );
+            return 3;
+            }
+        if( strcmp( what, "info" ) == 0 )
+            {
+            RECT rc;
+            POINT tl, br;
+            SCROLLINFO si;
+            int ret;
+
+            GetWindowRect( bar, &rc );
+            tl.x = rc.left;   tl.y = rc.top;
+            br.x = rc.right;  br.y = rc.bottom;
+            ScreenToClient( frame, &tl );
+            ScreenToClient( frame, &br );
+            memset( &si, 0, sizeof si );
+            si.cbSize = sizeof( SCROLLINFO );
+            /* fMask is the question: GetScrollInfo only fills the fields whose
+             * bit is set, so a zero mask asks nothing and leaves the structure
+             * as the caller left it -- which this verb did, and then printed
+             * `range 0..0 page 0 pos 0` as though the bar had answered.  It was
+             * the tool reporting its own initialisation, not the control. */
+            si.fMask = SIF_ALL;
+            /* SB_CTL: the bar of a control is asked through the control's own
+             * handle, and GetScrollInfo answers with the position while its
+             * return value says whether the structure was filled. */
+            ret = GetScrollInfo( bar, SB_CTL, &si );
+            printf( "bar: at %d,%d size %dx%d in the client, screen %ldx%ld\n",
+                    (int) tl.x, (int) tl.y, (int) ( br.x - tl.x ),
+                    (int) ( br.y - tl.y ),
+                    (long) ( rc.right - rc.left ), (long) ( rc.bottom - rc.top ) );
+            printf( "bar: getinfo=%d flags=%04X range %d..%d page %u pos %d  visible=%d enabled=%d\n",
+                    ret, (unsigned) si.fMask, si.nMin, si.nMax,
+                    (unsigned) si.nPage, si.nPos,
+                    IsWindowVisible( bar ), IsWindowEnabled( bar ) );
+            }
+        else
+            {
+            const int y = argc > 3 ? atoi( argv[ 3 ] ) : 10;
+            RECT rc;
+            LONG mid;
+
+            GetWindowRect( bar, &rc );
+            /* The middle of the bar in its own coordinates, and asked for after
+             * the query: an x of 0 is the bar's left border, a click there is a
+             * click on the border rather than the thumb, and the thumb is the
+             * full width of the control. */
+            mid = ( rc.right - rc.left ) / 2;
+            /* PostMessage, not SendMessage, and the reason is a measurement: the
+             * first version of these verbs sent, and never came back.  A scroll
+             * bar control takes the mouse and runs its own modal message loop
+             * from the button-down until the button-up -- SendMessage waits for a
+             * handler that does not return until the drag ends, so the sender sat
+             * there with the drag held open forever.  A real mouse does not wait
+             * for the application to finish thinking, and neither should the tool
+             * that stands in for it.  Ordering is still guaranteed: posted
+             * messages go to one queue in the order they are posted. */
+            if( strcmp( what, "down" ) == 0 )
+                PostMessageA( bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELONG( mid, y ) );
+            else if( strcmp( what, "move" ) == 0 )
+                /* MK_LBUTTON in wParam, because the bar is tracking a held
+                 * button: an unheld move is a hover and buys nothing. */
+                PostMessageA( bar, WM_MOUSEMOVE, MK_LBUTTON, MAKELONG( mid, y ) );
+            else if( strcmp( what, "up" ) == 0 )
+                PostMessageA( bar, WM_LBUTTONUP, 0, MAKELONG( mid, y ) );
+            else if( strcmp( what, "click" ) == 0 )
+                {
+                PostMessageA( bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELONG( mid, y ) );
+                PostMessageA( bar, WM_LBUTTONUP, 0, MAKELONG( mid, y ) );
+                }
+            else
+                {
+                printf( "entrydrive bar: unknown [%s] (info|down|move|up|click)\n", what );
+                return 2;
+                }
+            printf( "bar: %s at y=%d sent\n", what, y );
+            }
+        }
+    else if( strcmp( cmd, "vsb" ) == 0 )
+        {
+        /* A WM_VSCROLL straight to the frame: the code the bar would send,
+         * without the bar's hit-testing in the way.  The two are different tests
+         * -- this one is the driver's switch, `bar click` is the control's -- and
+         * saying which one was run is what keeps a dead switch from being
+         * mistaken for a dead bar. */
+        const char *code = argc > 2 ? argv[ 2 ] : "";
+        int c = -1;
+
+        if( strcmp( code, "lineup" ) == 0 )
+            c = SB_LINEUP;
+        else if( strcmp( code, "linedown" ) == 0 )
+            c = SB_LINEDOWN;
+        else if( strcmp( code, "pageup" ) == 0 )
+            c = SB_PAGEUP;
+        else if( strcmp( code, "pagedown" ) == 0 )
+            c = SB_PAGEDOWN;
+        else if( strcmp( code, "thumb" ) == 0 )
+            c = SB_THUMBPOSITION;
+        else if( strcmp( code, "track" ) == 0 )
+            c = SB_THUMBTRACK;
+        else if( strcmp( code, "end" ) == 0 )
+            c = SB_ENDSCROLL;
+        if( c < 0 )
+            {
+            printf( "entrydrive vsb: unknown [%s] (lineup|linedown|pageup|pagedown|thumb|track|end)\n", code );
+            return 2;
+            }
+        {
+        const int pos = argc > 3 ? atoi( argv[ 3 ] ) : 0;
+        const HWND bar = FindWindowExA( frame, 0, "SCROLLBAR", 0 );
+        const WPARAM wp = (WPARAM) MAKEWPARAM( (WORD) c, (WORD) pos );
+
+        /* lParam names the control that sent it, the way the real message does:
+         * a handler that ever asks who is speaking should be able to ask. */
+        PostMessageA( frame, WM_VSCROLL, wp, (LPARAM) (long) bar );
+        printf( "vsb: code %d pos %d posted\n", c, pos );
+        }
+        }
+    else if( strcmp( cmd, "vsbmany" ) == 0 )
+        {
+        /* A burst of the same notification, from one process, with the bar's
+         * hit-testing and its repeat timer out of the picture entirely.  This
+         * exists because a held trough produced two hundred of these in a second
+         * and the window then did not; whether the code or the rate was the
+         * thing that mattered could not be settled any other way. */
+        const char *code = argc > 2 ? argv[ 2 ] : "pagedown";
+        const int n = argc > 3 ? atoi( argv[ 3 ] ) : 100;
+        const HWND bar = FindWindowExA( frame, 0, "SCROLLBAR", 0 );
+        int c = -1, i;
+
+        if( strcmp( code, "lineup" ) == 0 )
+            c = SB_LINEUP;
+        else if( strcmp( code, "linedown" ) == 0 )
+            c = SB_LINEDOWN;
+        else if( strcmp( code, "pageup" ) == 0 )
+            c = SB_PAGEUP;
+        else if( strcmp( code, "pagedown" ) == 0 )
+            c = SB_PAGEDOWN;
+        if( c < 0 )
+            {
+            printf( "entrydrive vsbmany: unknown [%s] (lineup|linedown|pageup|pagedown)\n", code );
+            return 2;
+            }
+        for( i = 0; i < n; ++i )
+            PostMessageA( frame, WM_VSCROLL, (WPARAM) MAKEWPARAM( (WORD) c, 0 ),
+                          (LPARAM) (long) bar );
+        printf( "vsbmany: %d x code %d posted\n", n, c );
+        }
+    else if( strcmp( cmd, "bardrag" ) == 0 )
+        {
+        /* A whole drag in one run of this program: button down at y0, moves in
+         * between, button up at y1.
+         *
+         * The single-message verb above can do this too, three processes at a
+         * time, and that is the reason for the pair rather than the one: a thumb
+         * being held is a state, and a state that lives inside the bar's own
+         * message handling is better watched with one sender that does not stop
+         * between the frames.  Whether the two agree is itself worth knowing, so
+         * both are run and both are logged. */
+        HWND bar = FindWindowExA( frame, 0, "SCROLLBAR", 0 );
+        const int y0 = argc > 2 ? atoi( argv[ 2 ] ) : 10;
+        const int y1 = argc > 3 ? atoi( argv[ 3 ] ) : 60;
+        const int steps = argc > 4 ? atoi( argv[ 4 ] ) : 4;
+        RECT rc;
+        LONG mid;
+        int i;
+
+        if( bar == 0 )
+            {
+            printf( "bardrag: the front made no bar\n" );
+            return 3;
+            }
+        GetWindowRect( bar, &rc );
+        mid = ( rc.right - rc.left ) / 2;
+        /* Posted, with a pause the size of a frame: see the note in `bar` on why
+         * a scroll bar must not be Sent to.  The sleep is what makes it a drag
+         * rather than a teleport -- the control's own loop reads one message per
+         * beat, and the beat is what produces the intermediate thumb positions. */
+        PostMessageA( bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELONG( mid, y0 ) );
+        for( i = 1; i <= steps; ++i )
+            {
+            const int y = y0 + ( ( y1 - y0 ) * i ) / steps;
+
+            Sleep( 80 );
+            PostMessageA( bar, WM_MOUSEMOVE, MK_LBUTTON, MAKELONG( mid, y ) );
+            }
+        Sleep( 80 );
+        PostMessageA( bar, WM_LBUTTONUP, 0, MAKELONG( mid, y1 ) );
+        printf( "bardrag: %d -> %d in %d step(s) sent\n", y0, y1, steps );
         }
     else if( strcmp( cmd, "framesize" ) == 0 )
         {
