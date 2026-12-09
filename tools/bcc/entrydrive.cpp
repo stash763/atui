@@ -268,6 +268,51 @@ static void listTopWindows( void )
     printf( "win: %d top-level window(s) seen\n", n );
 }
 
+/* The frame's menu, printed from the top down, as an outside process can read
+ * it.  Depth is the nesting level and the recursion stops at two: this front's
+ * menu is bar/popup/item and nothing deeper.
+ *
+ * Indentation is two literal spaces rather than a `%*s` width, because that
+ * conversion is what made the first version of this print nothing at all and
+ * every number after the first come out as a string: one `%s` in the format
+ * fewer than there were arguments, and BC5's printf takes the arguments in the
+ * order it is given them without complaining. */
+static void dumpMenu( HMENU m, int depth )
+{
+    const int n = GetMenuItemCount( m );
+    const char *pad = depth > 0 ? "  " : "";
+    char text[ 160 ];
+    int i;
+
+    for( i = 0; i < n; ++i )
+        {
+        const UINT st = GetMenuState( m, (UINT) i, MF_BYPOSITION );
+        int len;
+
+        if( st == (UINT) -1 )
+            {
+            printf( "menu: %s[%d] unreadable, error %lu\n", pad, i,
+                    (unsigned long) GetLastError() );
+            continue;
+            }
+        len = GetMenuStringA( m, (UINT) i, text, (int) sizeof text - 1,
+                              MF_BYPOSITION );
+        text[ len > 0 ? len : 0 ] = 0;
+        /* A popup's id is -1: measured on both hosts, and the reason the ids in
+         * atuipm.rc that belong to submenus (File 1100, Sessions 1300, About
+         * 1200) have no counterpart in this front's menu. */
+        printf( "menu: %s[%d] id=%ld %s%s%s%s\"%s\"\n", pad, i,
+                (long) GetMenuItemID( m, i ),
+                ( st & MF_POPUP )     ? "popup "     : "",
+                ( st & MF_SEPARATOR ) ? "separator " : "",
+                ( st & MF_CHECKED )   ? "CHECKED "   : "",
+                ( st & MF_GRAYED )    ? "grayed "    : "",
+                text );
+        if( ( st & MF_POPUP ) != 0 && depth < 2 )
+            dumpMenu( GetSubMenu( m, i ), depth + 1 );
+        }
+}
+
 int main( int argc, char **argv )
 {
     const char *cmd;
@@ -731,26 +776,21 @@ int main( int argc, char **argv )
             }
         if( GetMenuItemCount( m ) <= 0 )
             {
-            /* The finding, said out loud, because the first run of this verb
-             * printed nothing at all and silence is how a tool gets believed to
-             * have agreed.  A menu handle is not a window handle: it names an
-             * object in the process that made it, so across a process boundary
-             * GetMenu hands back a number that reads as an empty menu, with no
-             * error set to say otherwise.  The outside reader for a menu is
-             * MSAA, and BC5 has no oleacc.h.  What measures a menu from here is
-             * therefore `menupop` plus a capture, and the driver's own dump of
-             * the live HMENU, which is what `menu built' and `menu rows' are. */
-            printf( "menu: GetMenu gave 0x%lx and GetMenuItemCount says 0: a menu handle\n"
-                    "        does not cross into this process, so nothing can be read here.\n"
-                    "        Use `menupop <letter>' and capture the popup, or the driver's\n"
-                    "        own `menu built' / `menu rows' lines.\n",
+            /* A non-null handle that reads as an empty menu, which is what wine
+             * answers: the number came back (0x2005e there), GetMenuItemCount said
+             * 0, and no error was set to say the read had not happened.  On the
+             * Windows 10 target the same call reads three items, so this is a
+             * difference between the two hosts rather than a property of menus --
+             * and it is the reason the driver logs its own dump as well: the log
+             * is the same record on both. */
+            printf( "menu: GetMenu gave 0x%lx and GetMenuItemCount says 0 with no error set\n"
+                    "        (wine reads a foreign menu as empty; the Windows target reads its\n"
+                    "        items).  The driver's own `menu built' / `menu rows' lines are the\n"
+                    "        record either way, and `menupop <letter>' shows the popup's window.\n",
                     (unsigned long) (void *) m );
             return 3;
             }
-        /* Reachable only if this ever runs inside the target's own process. */
-        printf( "menu: GetMenu gave 0x%lx with %d item(s); the driver's own\n"
-                "        `menu built' / `menu rows' lines are the readable record\n",
-                (unsigned long) (void *) m, GetMenuItemCount( m ) );
+        dumpMenu( m, 0 );
         }
     else if( strcmp( cmd, "menucmd" ) == 0 )
         {
