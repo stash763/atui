@@ -33,6 +33,10 @@
      entrydrive click <x> <y>           a button press at client coordinates
      entrydrive framesize <w> <h>       resize the window without a mouse
      entrydrive wheel <up|down> <y>     the wheel at a client y, sent to the frame
+     entrydrive framechar <text>        WM_CHAR at the frame, for when a modal has
+                                        taken the keys from the field (Escape)
+     entrydrive close                   WM_CLOSE: the close box, and whether the
+                                        application ends because it was asked to
      entrydrive wheelentry <up|down>    the wheel sent to the field, which is what
                                         a wheel over the prompt is, and the only
                                         way to see whether it is forwarded
@@ -44,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <windows.h>
 
 /* The driver's own constants, copied rather than included: this file is not
@@ -197,7 +202,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -213,7 +218,8 @@ int main( int argc, char **argv )
      * measuring what happens when the field could not be made must not be
      * stopped by the field being absent. */
     if( entry == 0 && strcmp( cmd, "click" ) != 0
-        && strcmp( cmd, "framesize" ) != 0 && strcmp( cmd, "wheel" ) != 0 )
+        && strcmp( cmd, "framesize" ) != 0 && strcmp( cmd, "wheel" ) != 0
+        && strcmp( cmd, "close" ) != 0 && strcmp( cmd, "framechar" ) != 0 )
         {
         printf( "entrydrive: the frame has no entry field\n" );
         return 2;
@@ -311,13 +317,34 @@ int main( int argc, char **argv )
         {
         /* The Alt chord, in the order a keyboard produces it: WM_SYSKEYDOWN, then
          * WM_SYSCHAR carrying the character the chord means.  The driver forwards
-         * both to the frame, where the stash joins them into a tvision event. */
-        const UINT vk = (UINT) (unsigned char) joined[ 0 ];
+         * both to the frame, where the stash joins them into a tvision event.
+         *
+         * The lParam is built the way Windows builds one, because the driver now
+         * reads the Alt fact out of it and a tool that sent a made-up lParam
+         * would be testing its own invention: bit 29 is the system key held down,
+         * and bit 30 -- previous key state -- is set on the character Windows
+         * produces while Alt is held.  The scan code comes from the system rather
+         * than being hardcoded: an earlier version of this verb always claimed
+         * scan 0x1E, which is 'A', so every chord it sent was a key event with
+         * one key's scan and another key's character in it, and the number that
+         * came back described a keystroke nobody could make. */
+        /* A virtual key for letters is the UPPERCASE letter: 0x50 is 'P', and
+         * 0x70 -- a lowercase 'p' -- is VK_F1.  The first version of this verb
+         * passed the letter as typed, so MapVirtualKeyA dutifully returned F1's
+         * scan code 0x3B and every chord it sent was F1 with somebody else's
+         * character in the message.  The SDK's answer was right and mine was
+         * not, which is the useful kind of surprise: measured by
+         * MapVirtualKeyA/MapVirtualKeyExA at both layouts this prefix offers.
+         * The character channel keeps what was typed -- Windows puts the VK in
+         * the key message and the produced character in the character message,
+         * and the driver takes the OEM byte from the second. */
+        const UINT vk = (UINT) (unsigned char) toupper( joined[ 0 ] );
+        const UINT scan = MapVirtualKeyA( vk, 0 /* MAPVK_VK_TO_VSC */ );
 
         PostMessageA( entry, WM_SYSKEYDOWN, vk,
-                      1L | ( 0x1E << 16 ) | ( 1L << 24 ) );
-        PostMessageA( entry, WM_SYSCHAR, (WPARAM) vk,
-                      1L | ( 0x1E << 16 ) | ( 1L << 24 ) | ( 1L << 30 ) );
+                      1L | ( scan << 16 ) | ( 1L << 29 ) );
+        PostMessageA( entry, WM_SYSCHAR, (WPARAM) (unsigned char) joined[ 0 ],
+                      1L | ( scan << 16 ) | ( 1L << 29 ) | ( 1L << 30 ) );
         }
     else if( strcmp( cmd, "click" ) == 0 )
         {
@@ -327,6 +354,29 @@ int main( int argc, char **argv )
 
         PostMessageA( frame, WM_LBUTTONDOWN, MK_LBUTTON, p );
         PostMessageA( frame, WM_LBUTTONUP, 0, p );
+        }
+    else if( strcmp( cmd, "framechar" ) == 0 )
+        {
+        /* Typed at the frame rather than at the field.  While a tvision modal is
+         * up the frame owns the keys -- that is what the front's keysToPage is
+         * for -- so a message posted to the field would land in the prompt
+         * instead of reaching the dialog.  Escape, the way out of every dialog,
+         * is the reason this exists. */
+        for( i = 2; i < argc; ++i )
+            {
+            const char *p = argv[ i ];
+            for( ; *p; ++p )
+                PostMessageA( frame, WM_CHAR, (WPARAM) (unsigned char) *p,
+                              1L | ( 0x01 << 16 ) );
+            }
+        }
+    else if( strcmp( cmd, "close" ) == 0 )
+        {
+        /* The close box.  The front answers it by handing the application the
+         * chord its command table already knows, and the window is supposed to
+         * go because the application decided to end -- not because a watchdog
+         * ran out of patience, which is the difference these lines can show. */
+        SendMessageA( frame, WM_CLOSE, 0, 0 );
         }
     else if( strcmp( cmd, "framesize" ) == 0 )
         {
@@ -384,7 +434,7 @@ int main( int argc, char **argv )
         return 2;
         }
 
-    if( strcmp( cmd, "geom" ) != 0 )
+    if( strcmp( cmd, "geom" ) != 0 && strcmp( cmd, "close" ) != 0 )
         {
         /* Let the target take what was posted before reading it back: the actions
          * post rather than send because a keyboard posts, and a geometry read one
