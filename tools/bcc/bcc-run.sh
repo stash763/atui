@@ -415,9 +415,22 @@ case "${1:-}" in
     # has not seen them.
     stampdirs="$ROOT/tvision/include $ROOT/tvision/source $ROOT/compat/bcc/include $ROOT/utfcpp/source $ROOT/tools/bcc"
     [ -n "$extra" ] && stampdirs="$stampdirs $ROOT/src"
-    if [ ! -f "$GUO/.stamp" ] || [ -n "$(find $stampdirs -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
-        echo "gui-build: header change (or no stamp): compiling the whole layer"
+    # The defines are part of the stamp, because they are not part of any file's
+    # mtime and BCC_NET is one of them.  Measured the hard way: an appo cache
+    # filled by the network-off build answered a `BCC_NET=1' link with its own
+    # objects -- the link reported success, the image ran, and a submitted prompt
+    # came back "This build of atui has no network transport" from
+    # src/core/ai.cpp, which is the ATUI_HAVE_NETWORK=0 answer.  Two words in the
+    # environment were the only difference between the two images and the cache
+    # could not see either, so the flags this cache was filled under are recorded
+    # beside it and a mismatch drops the objects.
+    flagsig="$GCOPTS|${BCC_NET:-}|${BCC_CRT:-}|${BCC_EXTRA_SRCS:-}|${BCC_LINK_LIBS:-}"
+    if [ ! -f "$GUO/.stamp" ] \
+       || [ "$(cat "$GUO/.flags" 2>/dev/null)" != "$flagsig" ] \
+       || [ -n "$(find $stampdirs -name '*.h' -newer "$GUO/.stamp" 2>/dev/null | head -1)" ]; then
+        echo "gui-build: header change, different flags, or no stamp: compiling the whole layer"
         rm -f "$GUO"/*.obj
+        printf '%s' "$flagsig" > "$GUO/.flags"
         touch "$GUO/.stamp"
     fi
 
