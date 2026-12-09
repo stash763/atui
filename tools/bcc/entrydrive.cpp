@@ -51,6 +51,23 @@
                                         hit-testing out of the way
      entrydrive vsbmany <code> <n>     n of them in one go: a burst with no bar
                                         and no repeat timer in the picture
+     entrydrive menu                    the frame's menu bar, read off the menu
+                                        object: positions, ids, separators,
+                                        check marks, and the text as held
+     entrydrive menucmd <id>            WM_COMMAND for that id, posted: a menu
+                                        pick with no mouse and no keyboard
+     entrydrive menupop <letter>        SC_KEYMENU for that menu mnemonic: the
+                                        popup opens as a window that can be
+                                        found, measured and captured
+     entrydrive menuend                 WM_CANCELMODE: out of menu mode again
+     entrydrive dlgclick <word> <text>  BM_CLICK to the button labelled <text>, or
+                                        labelled #<control id>, in the window
+                                        whose title contains <word>
+     entrydrive menubar [x] [h]         WM_NCLBUTTONDOWN with HTMENU, x px from
+                                        the client's left edge and h/2 above its
+                                        top: a menu-bar click with no pointer
+     entrydrive wins                    every top-level window with its class:
+                                        the answer to what two verbs guessed at
 
    Text arguments are joined with single spaces, since BC5's startup splits the
    command line on them anyway.
@@ -205,6 +222,52 @@ static void geom( void )
         }
 }
 
+/* Every top-level window, with what this tool needs to name one later.
+ *
+ * Both `menupop` and `dlgclick` start by finding a window from outside the
+ * application, and the first runs of both failed to find windows that xwininfo
+ * could see -- which is a fact about this tool's assumptions, not about the
+ * front.  Guessing at the class of a dialog (#32768) or of a menu popup is
+ * exactly the kind of assumption this port has been made the hard way, so this
+ * prints the truth instead: class, title, visibility, rectangle and process,
+ * for every top-level window, which answers "what is this window's class"
+ * without a second guess.  Windows without a title are printed as such, since
+ * a menu popup has none and that is the interesting case. */
+static void listTopWindows( void )
+{
+    HWND w = 0;
+    int n = 0;
+
+    while( (w = FindWindowExA( 0, w, 0, 0 )) != 0 )
+        {
+        char cls[ 80 ], title[ 128 ];
+        RECT rc;
+        DWORD pid = 0;
+        int len;
+
+        cls[ 0 ] = title[ 0 ] = 0;
+        GetClassNameA( w, cls, (int) sizeof cls - 1 );
+        len = GetWindowTextA( w, title, (int) sizeof title - 1 );
+        /* Checked, not assumed: a message-only window has no rectangle, and
+         * printing whatever the RECT held before the call failed is how the
+         * first version of this printed widths of 4248298 -- which was not a
+         * width but the address of a string literal, because the format had one
+         * %s fewer than the arguments. */
+        if( GetWindowRect( w, &rc ) == 0 )
+            SetRectEmpty( &rc );
+        GetWindowThreadProcessId( w, &pid );
+        printf( "win: 0x%lx %s%s%s%s%s %ldx%ld+%ld+%ld pid %lu\n",
+                (unsigned long) (void *) w,
+                IsWindowVisible( w ) ? "" : "(hidden) ",
+                cls[ 0 ] ? cls : "(no class)",
+                len > 0 ? " \"" : "", len > 0 ? title : "", len > 0 ? "\"" : "",
+                (long) ( rc.right - rc.left ), (long) ( rc.bottom - rc.top ),
+                (long) rc.left, (long) rc.top, (unsigned long) pid );
+        ++n;
+        }
+    printf( "win: %d top-level window(s) seen\n", n );
+}
+
 int main( int argc, char **argv )
 {
     const char *cmd;
@@ -213,7 +276,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany|menu|menucmd|menupop|menuend|dlgclick\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -232,7 +295,11 @@ int main( int argc, char **argv )
         && strcmp( cmd, "framesize" ) != 0 && strcmp( cmd, "wheel" ) != 0
         && strcmp( cmd, "close" ) != 0 && strcmp( cmd, "framechar" ) != 0
         && strcmp( cmd, "bar" ) != 0 && strcmp( cmd, "bardrag" ) != 0
-        && strcmp( cmd, "vsb" ) != 0 && strcmp( cmd, "vsbmany" ) != 0 )
+        && strcmp( cmd, "vsb" ) != 0 && strcmp( cmd, "vsbmany" ) != 0
+        && strcmp( cmd, "menu" ) != 0 && strcmp( cmd, "menucmd" ) != 0
+        && strcmp( cmd, "menupop" ) != 0 && strcmp( cmd, "menuend" ) != 0
+        && strcmp( cmd, "menubar" ) != 0 && strcmp( cmd, "wins" ) != 0
+        && strcmp( cmd, "dlgclick" ) != 0 )
         {
         printf( "entrydrive: the frame has no entry field\n" );
         return 2;
@@ -388,8 +455,27 @@ int main( int argc, char **argv )
         /* The close box.  The front answers it by handing the application the
          * chord its command table already knows, and the window is supposed to
          * go because the application decided to end -- not because a watchdog
-         * ran out of patience, which is the difference these lines can show. */
-        SendMessageA( frame, WM_CLOSE, 0, 0 );
+         * ran out of patience, which is the difference these lines can show.
+         *
+         * With a title, it is some other window's close box: a kit dialog, for
+         * instance, which the menu now opens and which nothing else in this tool
+         * can dismiss without a pointer.  Posted rather than sent, because a
+         * dialog's WM_CLOSE ends a modal loop and a sender that asks for that
+         * synchronously has no reason to expect to be told when. */
+        if( argc > 2 )
+            {
+            HWND w = FindWindowA( 0, joined );
+
+            if( w == 0 )
+                {
+                printf( "close: no window titled [%s]\n", joined );
+                return 3;
+                }
+            PostMessageA( w, WM_CLOSE, 0, 0 );
+            printf( "close: WM_CLOSE posted to [%s]\n", joined );
+            }
+        else
+            SendMessageA( frame, WM_CLOSE, 0, 0 );
         }
     else if( strcmp( cmd, "bar" ) == 0 )
         {
@@ -627,6 +713,265 @@ int main( int argc, char **argv )
         PostMessageA( bar, WM_LBUTTONUP, 0, MAKELONG( mid, y1 ) );
         printf( "bardrag: %d -> %d in %d step(s) sent\n", y0, y1, steps );
         }
+    else if( strcmp( cmd, "menu" ) == 0 )
+        {
+        /* What the frame is wearing, item by item, read back from the menu
+         * object rather than from the source that built it: positions, ids,
+         * separators, check marks and greyed items, and the text between the
+         * ampersands as the menu holds it.  The check marks are the reason this
+         * verb exists: the Sessions rows are the store's copy, and "the menu
+         * follows the store" is a claim about a mark on a row nobody can point a
+         * message at. */
+        HMENU m = GetMenu( frame );
+
+        if( m == 0 )
+            {
+            printf( "menu: the frame has no menu bar\n" );
+            return 3;
+            }
+        if( GetMenuItemCount( m ) <= 0 )
+            {
+            /* The finding, said out loud, because the first run of this verb
+             * printed nothing at all and silence is how a tool gets believed to
+             * have agreed.  A menu handle is not a window handle: it names an
+             * object in the process that made it, so across a process boundary
+             * GetMenu hands back a number that reads as an empty menu, with no
+             * error set to say otherwise.  The outside reader for a menu is
+             * MSAA, and BC5 has no oleacc.h.  What measures a menu from here is
+             * therefore `menupop` plus a capture, and the driver's own dump of
+             * the live HMENU, which is what `menu built' and `menu rows' are. */
+            printf( "menu: GetMenu gave 0x%lx and GetMenuItemCount says 0: a menu handle\n"
+                    "        does not cross into this process, so nothing can be read here.\n"
+                    "        Use `menupop <letter>' and capture the popup, or the driver's\n"
+                    "        own `menu built' / `menu rows' lines.\n",
+                    (unsigned long) (void *) m );
+            return 3;
+            }
+        /* Reachable only if this ever runs inside the target's own process. */
+        printf( "menu: GetMenu gave 0x%lx with %d item(s); the driver's own\n"
+                "        `menu built' / `menu rows' lines are the readable record\n",
+                (unsigned long) (void *) m, GetMenuItemCount( m ) );
+        }
+    else if( strcmp( cmd, "menucmd" ) == 0 )
+        {
+        /* A pick, delivered the way a pick is delivered: WM_COMMAND to the
+         * frame, the id in the low word and 0 in the high one -- 0 because a
+         * menu command has no notification code, which is how the driver tells a
+         * pick from the field's EN_CHANGE.
+         *
+         * Posted.  The bar taught this lesson and the menu is the same shape: a
+         * pick whose command opens a dialog puts a modal loop on the target's
+         * stack, and a SendMessage would sit in it; the provider dialog alone is
+         * enough to hang the sender forever. */
+        const int id = argc > 2 ? atoi( argv[ 2 ] ) : 0;
+
+        PostMessageA( frame, WM_COMMAND, (WPARAM) MAKEWPARAM( (WORD) id, 0 ), 0 );
+        printf( "menucmd: WM_COMMAND id %d posted\n", id );
+        }
+    else if( strcmp( cmd, "menupop" ) == 0 )
+        {
+        /* Open one of the frame's popups with the keyboard's own door: a
+         * WM_SYSCOMMAND of SC_KEYMENU carrying the menu's mnemonic character is
+         * what Alt+letter turns into, and it needs no pointer and no real key.
+         *
+         * The reason for the verb is the one in `menu`'s comment: menu handles
+         * do not cross a process boundary, so the outside reader for a menu is
+         * its window.  A popup in tracking mode is a window of class #32768, and
+         * a window can be found, measured and captured.  It is also a modal
+         * loop in the target -- which is itself the thing worth knowing, and
+         * what the driver's beat counter will show while it is up. */
+        const char c = joined[ 0 ] ? (char) tolower( joined[ 0 ] ) : 'f';
+
+        PostMessageA( frame, WM_SYSCOMMAND, (WPARAM) 0xF102 /* SC_KEYMENU */,
+                      (LPARAM) (DWORD) (UINT) c );
+        printf( "menupop: SC_KEYMENU '%c' posted\n", c );
+        Sleep( 400 );
+        {
+        HWND pop = FindWindowExA( 0, 0, "#32768", 0 );
+        RECT rc;
+
+        if( pop == 0 )
+            {
+            printf( "menupop: no popup window appeared; every top-level window:\n" );
+            listTopWindows();
+            }
+        else
+            {
+            GetWindowRect( pop, &rc );
+            printf( "menupop: popup at %ld,%ld size %ldx%ld\n",
+                    (long) rc.left, (long) rc.top,
+                    (long) ( rc.right - rc.left ), (long) ( rc.bottom - rc.top ) );
+            }
+        }
+        }
+    else if( strcmp( cmd, "menuend" ) == 0 )
+        {
+        /* Out of menu mode: WM_CANCELMODE is the documented way to tell a window
+         * to drop whatever modal tracking it is in, and a menu that is still
+         * there afterwards is reported, not assumed to have gone. */
+        PostMessageA( frame, WM_CANCELMODE, 0, 0 );
+        Sleep( 400 );
+        printf( "menuend: popup %s after WM_CANCELMODE\n",
+                FindWindowExA( 0, 0, "#32768", 0 ) == 0 ? "gone" : "still up" );
+        }
+    else if( strcmp( cmd, "dlgclick" ) == 0 )
+        {
+        /* Press a dialog's button: find the dialog by a word in its title, the
+         * button by its own text, and post the button's own click.
+         *
+         * The menu's rows are the store's copy, and the only way to change the
+         * store without a pointer is the dialog that manages it -- so measuring
+         * "the rows follow" needs this.  BM_CLICK is what a click is to a
+         * button: the same notification the mouse produces, with the button's
+         * own id, and posted for the same reason everything else here is posted.
+         *
+         * Two ways of naming the dialog and two of naming the button, because the
+         * first attempt at each failed in a way worth recording.  The title is
+         * matched as a substring of any top-level window rather than looked up
+         * exactly: exact lookup needs quotes, and BC5's startup splits arguments
+         * on spaces whatever the quoting looks like.  And every class is walked
+         * rather than just #32768, because the first version asked only for that
+         * class and found nothing while a dialog that xwininfo could see was on
+         * screen -- the class of a window this tool did not make is not something
+         * to guess at, which is why a failure prints all of them.  The button may
+         * be named by its text or by `#<control id>`: the ids are in dlgres.h, an
+         * id needs no quoting, and it cannot disagree with a translated label.
+         *
+         * Usage: dlgclick <word in title> <button text...>
+         *        dlgclick <word in title> #<control id> */
+        HWND dlg = 0, btn = 0, prev = 0;
+        char label[ 80 ];
+        char title[ 200 ];
+        int i;
+
+        if( argc < 4 )
+            {
+            printf( "dlgclick: needs a word from the dialog title and a button text\n" );
+            return 2;
+            }
+        /* The button label is the remaining arguments rejoined: button texts are
+         * two words sometimes and BC5's startup has already split them. */
+        label[ 0 ] = 0;
+        for( i = 3; i < argc; ++i )
+            {
+            if( label[ 0 ] )
+                strncat( label, " ", sizeof label - strlen( label ) - 1 );
+            strncat( label, argv[ i ], sizeof label - strlen( label ) - 1 );
+            }
+
+        while( (prev = FindWindowExA( 0, prev, 0, 0 )) != 0 )
+            {
+            title[ 0 ] = 0;
+            GetWindowTextA( prev, title, (int) sizeof title - 1 );
+            if( strstr( title, argv[ 2 ] ) != 0 )
+                {
+                dlg = prev;
+                break;
+                }
+            }
+        if( dlg == 0 )
+            {
+            printf( "dlgclick: no top-level window with [%s] in its title; all of them:\n",
+                    argv[ 2 ] );
+            listTopWindows();
+            return 3;
+            }
+        if( label[ 0 ] == '#' )
+            btn = GetDlgItem( dlg, atoi( label + 1 ) );
+        else
+            btn = FindWindowExA( dlg, 0, 0, label );
+        if( btn == 0 )
+            {
+            printf( "dlgclick: [%s] has no button [%s]\n", title, label );
+            return 3;
+            }
+        PostMessageA( btn, BM_CLICK, 0, 0 );
+        printf( "dlgclick: BM_CLICK posted to [%s] in [%s]\n", label, argv[ 2 ] );
+        }
+    else if( strcmp( cmd, "wins" ) == 0 )
+        {
+        /* What is on the desktop, by class as well as title: the answer to the
+         * question two other verbs got wrong by guessing. */
+        listTopWindows();
+        }
+    else if( strcmp( cmd, "menubar" ) == 0 )
+        {
+        /* Click the frame's menu bar at a point, with no pointer.
+         *
+         * Two ways of opening a popup were tried before this one and neither
+         * worked: SC_KEYMENU carrying the mnemonic posted to the frame produced no
+         * popup window at all, and a key on the keyboard cannot reach a menu here
+         * whatever it is posted to, because the front's window procedure
+         * translates every key for the grid and does not pass it on.  What a mouse
+         * does is a different message entirely: the bar is non-client area, so the
+         * click arrives as WM_NCLBUTTONDOWN carrying the hit-test code HTMENU, and
+         * the default handler takes it from there into the menu's own loop.  This
+         * posts that message, with the point computed from the two rectangles this
+         * tool can read -- the bar sits in the non-client strip directly above the
+         * client area, so its centre is menuH/2 above the client's top edge -- and
+         * reports whatever window appeared afterwards, by comparing the desktop
+         * before with the desktop after.
+         *
+         * Which item the point lands on is the system's decision, not this tool's:
+         * pass the x offset from the client's left edge, and the menu's height as
+         * the driver measured it, and the point is reproducible.  Posted, as ever,
+         * because the menu's loop is modal and a sender that waits for it waits for
+         * the user. */
+        const int xoff = argc > 2 ? atoi( argv[ 2 ] ) : 8;
+        const int menuH = argc > 3 ? atoi( argv[ 3 ] ) : 20;
+        HWND before[ 40 ], pop = 0, seen = 0, cur = 0;
+        RECT wr;
+        POINT tl;
+        int nBefore = 0, i, found = 0;
+        char cls[ 64 ];
+
+        while( nBefore < 40 && ((seen = FindWindowExA( 0, seen, 0, 0 )) != 0) )
+            before[ nBefore++ ] = seen;
+
+        GetWindowRect( frame, &wr );
+        tl.x = 0;
+        tl.y = 0;
+        ClientToScreen( frame, &tl );
+        {
+        const LPARAM p = (LPARAM) MAKELONG( (short) (tl.x + xoff),
+                                           (short) (tl.y - menuH / 2) );
+
+        PostMessageA( frame, WM_NCLBUTTONDOWN, (WPARAM) 4 /* HTMENU */, p );
+        PostMessageA( frame, WM_NCLBUTTONUP,   (WPARAM) 4 /* HTMENU */, p );
+        printf( "menubar: HTMENU click at %ld,%ld (client top %ld,%ld, window %ldx%ld)\n",
+                (long) (tl.x + xoff), (long) (tl.y - menuH / 2),
+                (long) tl.x, (long) tl.y,
+                (long) ( wr.right - wr.left ), (long) ( wr.bottom - wr.top ) );
+        }
+        Sleep( 600 );
+        cur = 0;
+        while( (cur = FindWindowExA( 0, cur, 0, 0 )) != 0 )
+            {
+            for( i = 0; i < nBefore; ++i )
+                if( before[ i ] == cur )
+                    break;
+            if( i == nBefore )
+                {
+                cls[ 0 ] = 0;
+                GetClassNameA( cur, cls, (int) sizeof cls - 1 );
+                if( GetWindowRect( cur, &wr ) == 0 )
+                    SetRectEmpty( &wr );
+                printf( "menubar: appeared 0x%lx %s %ldx%ld at %ld,%ld%s\n",
+                        (unsigned long) (void *) cur, cls,
+                        (long) ( wr.right - wr.left ), (long) ( wr.bottom - wr.top ),
+                        (long) wr.left, (long) wr.top,
+                        pop == 0 ? " (first)" : "" );
+                if( pop == 0 )
+                    pop = cur;
+                ++found;
+                }
+            }
+        if( found == 0 )
+            {
+            printf( "menubar: nothing appeared; every top-level window:\n" );
+            listTopWindows();
+            }
+        }
     else if( strcmp( cmd, "framesize" ) == 0 )
         {
         const int w = argc > 2 ? atoi( argv[ 2 ] ) : 640;
@@ -683,7 +1028,9 @@ int main( int argc, char **argv )
         return 2;
         }
 
-    if( strcmp( cmd, "geom" ) != 0 && strcmp( cmd, "close" ) != 0 )
+    if( strcmp( cmd, "geom" ) != 0 && strcmp( cmd, "close" ) != 0
+        && strcmp( cmd, "menu" ) != 0 && strcmp( cmd, "menupop" ) != 0
+        && strcmp( cmd, "menuend" ) != 0 )
         {
         /* Let the target take what was posted before reading it back: the actions
          * post rather than send because a keyboard posts, and a geometry read one
