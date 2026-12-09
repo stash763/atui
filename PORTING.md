@@ -604,3 +604,38 @@ can only agree with itself, so `tests/cells_test.cpp` carries its own width orac
 again on purpose -- which is how one of its own tests was found to be vacuous, comparing
 each table row against itself, passing while the borders it claimed to check were at
 columns 7, 6, 5 and 7.
+
+## A measurement belongs to the host that made it
+
+The Windows front's first two pieces of furniture -- the status band and the entry field, both in
+`WINDOWS_PORT.md` -- produced three rules that are not about Windows, and every one of them cost a
+measurement that had to be taken back.
+
+**A status flag is a second value to check, never a shortcut for the first.** `EM_GETRECT` fills
+in the rectangle a text control lays its text out in, and returns a success flag with it. On wine
+the flag is FALSE and the rectangle is correct; on the Windows 10 target the flag is TRUE and the
+rectangle is correct. Code that asks the flag and code that asks the opposite flag are therefore
+both wrong, and each looks right from one of the two machines: the first version of this front's
+credibility test asked whether the call had failed and fell back to an assumed margin on the host
+where the API behaves the way the documentation says. The rule generalises past that call. The
+same shape appeared in a test tool that printed "failed, error 0" while holding the right numbers,
+and in a wheel whose direction was read from a word that had never varied in its life because the
+delta had been put in the wrong half of a message parameter. Read the value; test the value; let
+the flag be logged beside it so the next host can be compared on numbers.
+
+**An emulator is a second host, not a proxy for the first.** wine and the target agreed on the
+band's 13 px and disagreed on the cell: Courier 8x13 on wine, Fixedsys 8x15 on the box, so one
+line of the prompt is 19 px on one machine and 21 px on the other, and every height derived from
+it follows. Neither number is the general case and neither may be written into the code as a
+constant. And wine handed a GUI image the console of the shell that started it, satisfying an
+`isatty()` gate that on the target refused to start the program at all -- an emulator's generosity
+is the most durable kind of bug, because nothing on the development machine ever reports it.
+
+**A tool that reports a number is itself under test.** Both the instruments written for this work
+-- `tools/bcc/entrydrive.cpp`, which drives a window's field from another process, and
+`tools/bcc/probe_entry_rect.cpp`, which asks the SDK the questions the front answers with -- were
+wrong in ways that produced plausible readings rather than errors. The checks that caught them were
+that a value printed twice looked identical when it should not have, and that a second host was
+asked the same question. Which is the cheapest form of the rule: measure on two machines as
+early as the work can be run on two machines, and when one of them disagrees, believe the
+disagreement rather than the documentation either host happens to agree with.

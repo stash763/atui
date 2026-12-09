@@ -7435,6 +7435,202 @@ sleep.exe" from a script says nothing about a box whose PATH names six bin direc
 `for %f in (...) @do` is not the command processor's syntax on this box, which is how the first
 attempt at this measurement came back with SYS1079 instead of an answer.
 
+## 2026-12-07/08 -- three Windows habits worth keeping: a sha, a linker, and wine's free console
+
+Three things on the Windows route reported a fact that was not the fact, and each one is now
+written into the tool that was wrong rather than remembered.
+
+**An image's sha identifies the link, not its source.** Two links of the same objects, seconds
+apart, differ in ten bytes (measured with `cmp -l` after a second no-change `gui-build`): one at
+`0x10a`, inside the PE header's `TimeDateStamp` at `0x108`, and nine more at a 24-byte pitch from
+378885 on, all of them the same byte going from `0x5a` to `0x89` -- a time-derived value,
+repeated by the linker. Sizes matched and everything else matched. So a sha mismatch between two
+builds of one source means nothing, and neither does a match; what identifies a build is the set
+of objects it came from and the log it produces. This is why the dialog measurements are compared
+by log bytes, and it is written next to the line that prints the sha:
+`sha256: ... (of this link, not of its source)`.
+
+**tlink32 exits non-zero, prints its errors, and writes an image anyway.** `gui-build`'s only
+test used to be that the output file existed, so a run with seven `Unresolved external
+'_pmSessions*'` lines was reported as "linked", with the sha line hashing an executable that
+would have died the first time the missing symbol was reached. It surfaced when the harness's
+sessions store was compiled before the harness grew it -- the sort of mistake a dialog-hunting
+run makes most often, and the symptom would have appeared much later as a crash in a dialog whose
+own code was fine. The linker's report decides now: any `Error` or `Fatal` line fails the build,
+a non-zero exit fails it even when the output is quiet, and the file-exists test stays because
+"no file at all" and "a file that should not have been trusted" are different failures.
+
+**wine hands a GUI image a console it never asked for, and `isatty()` is satisfied by it.** The
+windowed `atui.exe`, started at the box's desktop with no console, printed `atui draws on a
+terminal, and there is not one here` to stderr and exited: no window, no driver log. The same
+image under wine makes a window, has made windows all week. The gate was written for a real
+problem -- `atui` with stdout in a pipe paints escape codes into the pipe and waits for a
+keystroke that can never arrive -- but the question it asks is a question about a console front,
+which makes it the wrong question to ask of a windowed one. `frontNeedsTerminal()` is the seam,
+read from the same `THardwareInfo::windowed()` the dialog kit and the status band read; the
+refusal and every console path are untouched, and `atui < /dev/null` still exits 2 with the same
+words. The habit this one is worth: an emulator that is more generous than the target about where
+a program came from will hide a start-up gate forever.
+
+## 2026-12-08 -- the status band, seen on the Windows box
+
+The band is the kit's `status()` sentence -- provider, model, permission mode -- in a static of
+the front's own, docked along the bottom of the client area, outside the grid, with its height
+subtracted from the client area before the rows are counted. Not a row of the grid: PM's band is
+a window and a band that eats a row costs the user transcript. Wine's numbers are in the tvision
+commit of 2026-12-07; what was owed was the box, where the UI font is a different face.
+
+The box agrees with wine on the band and disagrees on everything around it (both rows are today's
+build, with the entry field in it, so the client areas are the current ones):
+
+    wine    status: band 13 px (UI font 13 high, menu strip 19)   cells 8x13, band docked at y=344
+    target  status: band 13 px (UI font 13 high, menu strip 19)   cells 8x15, band docked at y=396
+
+`GetTextMetrics` on `DEFAULT_GUI_FONT` answers 13 on both hosts, and `SM_CYMENU` answers 19 on
+both -- PM takes the menu strip's height, this front takes the font's, and the two only happen to
+be 6 pixels apart in the same direction on both machines. What the box shows that wine could not
+is a band *shorter than a row of the grid*: 13 against cells 15 high, a case the wine layout
+could not express because its band and its cell are the same height. The layout does not care --
+`clientH - bandH - entryH` divides by the cell's height and comes out exact at 80x25 on both --
+and the band follows every resize the box was driven through: 13 px at 640 wide and y=396, at 284
+wide and y=368, at 684 wide and y=468.
+
+Checked at the pixel level rather than in the log, from a capture of wine's client area: the
+grid's last inked row at 322 and its black background to 324 (25 rows of 13 end there), the
+field's sunken edge at 325, its white client 327 through 341 -- one pixel of margin, 13 of text,
+one more -- and the band's `COLOR_3DFACE`, read off the capture as 245,245,245 rather than assumed
+from the palette name, from 344 to the bottom of the 357-pixel client with nothing between it and
+the field but the field's own lower edge.
+
+Two band behaviours are wine's measurements and have not been seen on the box: the ellipsis,
+because the harness's sentence on the box is four characters and no resize tried was narrow
+enough to cut it, and the composed `provider | model perm: ... Ctrl-T thinking` line, because
+the box has run the harness rather than the application. Both are `SS_ENDELLIPSIS` and one kit
+call, and both go on the list the application's own windowed run closes.
+
+## 2026-12-08 -- the entry field: one line is 19 px on wine and 21 px on the box
+
+The prompt is a multiline `EDIT`, a child of the frame, docked above the band and outside the
+grid, in the shape `hardwspm.cpp` gives it (`1421-1460` for the control, `1644` for the cap,
+`1659` for the growth). It is the platform's control and the meanings are ours: Enter submits,
+Ctrl-T folds thinking, PgUp/PgDn belong to the transcript, the Alt chords go to the frame, and
+the wheel over it pages the conversation rather than the field. Both hosts, same numbers except
+where the font says otherwise.
+
+The two hosts' numbers, all measured, none converted from the other:
+
+| | wine | Windows 10 box |
+|---|---|---|
+| cell font | Courier 8x13 | Fixedsys 8x15 |
+| one line | 19 px = 13 text + 1 + 1 + 4 edge | 21 px = 15 text + 1 + 1 + 4 edge |
+| two lines | 32 px | 36 px |
+| three lines | 45 px | 51 px |
+| five lines (the cap) | 71 px, with the control reporting 6 | 81 px, with the control reporting 6 |
+| default client | 640x357, entry at y=325, band 344 | 640x409, entry at y=375, band 396 |
+| `EM_GETRECT` return | 0, with a correct rectangle | 1, with a correct rectangle |
+| formatting margin | 1,1 measured | 1,1 measured |
+
+The font is the cell's font (`SYSTEM_FIXED_FONT`), not `DEFAULT_GUI_FONT`, and there is no
+`WS_VSCROLL`: PM's entry is `MLS_WORDWRAP | MLS_BORDER` with the fixed font set on it
+(`hardwspm.cpp:1444`, `1459`), and a one-line strip with a scroll bar is a lie about there being
+more to see. It is also what makes the constructor's plan exact -- one text line *is* one grid
+row, so the height asked for is the height the control draws, and the 2 px difference between the
+plan and the control (17 planned, 19 measured on wine; 19 against 21 on the box) is the sunken
+edge and is handled by growing the window before it is shown rather than by clipping the field.
+
+Growth asks the control. PM measures every word and wraps them by hand because its MLE will not
+say (`hardwspm.cpp:1560`); an `EDIT` answers `EM_GETLINECOUNT`, and its answer is by construction
+the layout it is drawing. The rules were then measured on the box, through the product, because
+that is where they have to hold:
+
+- one hard break gives 2 lines, and the strip 36 px;
+- text *ending* in a hard break gives one line more than the text has visible lines -- 3 lines and
+  51 px -- which is PM's rule, arrived at independently by a different control;
+- a 40-character word with no spaces at 284 px wide gives 2 lines (it breaks inside the word) and
+  the same word at 684 px gives 1, with the strip shrinking itself on the resize;
+- the cap comes from `pmKitPromptLines()`, reads 5 in the harness, and holds: 442 characters the
+  control counted as 6 lines produced 81 px, five lines, and the transcript's own scrollback
+  carries what is left over. Nothing about the cap is a literal in the front.
+
+The keys, on the box: PgUp and PgDn arrived at the application as `pmTranscriptPage` -1 and +1;
+Alt+S arrived as `keyCode=1E73` through the field's forwarding, the same value wine gives; a
+submit carried 221 bytes intact -- then 40, then 35 -- with the field empty and the strip back at
+one line afterwards, and the grid giving its rows back one per 15 px as the strip grew and
+shrank (`80x25 -> 24 -> 23`, `35x21 <-> 35x23`, `85x28 <-> 85x29`).
+
+Two SDK answers had to be measured because the documentation and the hosts disagree, and both are
+in `tools/bcc/probe_entry_rect.cpp` so the next host can be asked again:
+
+`EM_GETRECT` fills in a correct rectangle and reports whether it bothered -- wine says FALSE, the
+box says TRUE, both holding the right numbers. A first version of the credibility test asked
+whether the call had failed and so fell back to an assumed margin *on the machine where the API
+behaves as documented*: the box's first run of the field logged `no credible formatting rectangle
+-- assuming a 1 px margin`. The return code is now not consulted; the rectangle is examined
+(non-empty, inside the client) and believed on what it is. `WM_SETTEXT` sends no `EN_CHANGE`, in
+either direction, on either host -- typing notifies and `EM_REPLACESEL` notifies, which is what a
+Ctrl-V inside the control uses, so every path a user takes is heard about. The one caller that
+does not notify is the driver clearing the field after a submit, and it asks for the recount by
+name. The box showed the silence directly: 221 characters in, `entry lines: 3`, height still
+21 px.
+
+Not measured, on either host, and not claimed: **Shift+Enter**. The shift half of that keystroke
+is a `GetKeyState` on the target thread, which a posted message cannot touch, and both hosts have
+had their real pointer and keyboard held by something else for the whole of this work. It stays
+unmeasured rather than verified. Neither has any of this run on anything older than Windows 10.
+
+## 2026-12-08 -- the field's instruments, and two measurements they reported without making
+
+`tools/bcc/entrydrive.cpp` drives the field from outside its process -- `geom`, `set`, `paste`,
+`type`, `enter`, `page`, `alt`, `click`, `framesize`, `wheel`, `wheelentry` -- and
+`tools/bcc/probe_entry_rect.cpp` asks the SDK the questions the growth engine answers with. They
+exist because neither host has had a usable pointer, and everything above came through them. Both
+got things wrong in ways worth writing down, because a tool that prints a number is easy to
+believe.
+
+It reported `EM_GETRECT failed, error 0` while holding the correct rectangle in the same struct,
+because it asked the call whether it had failed and wine answered yes. It now prints the
+rectangle, the margin the driver budgets a line with, the return code and the error code on one
+line, so two hosts are compared on numbers instead of on a word one of them got wrong.
+
+And it sent a wheel with no direction. `WM_MOUSEWHEEL` carries its delta in the high word of
+`wParam`; the tool cast the delta straight to `WPARAM`, which puts it in the low word, and the
+driver reads `HIWORD`, got 0, tested `> 0`, and took the down branch. So every wheel the tool
+sent -- up or down, at the frame or at the field -- arrived as `mwDown`, and a reading of mine
+that said *the wheel over the field pages the transcript* was sitting next to a `wheel=2` that had
+never varied in its life. The forwarding itself was real: one event per wheel sent to the field,
+the field unchanged. The direction was not measured until the shift was put in, after which the
+box answered 1 (up), 2, 2 for up-down-down and 1 for a frame wheel up, and wine, re-run with the
+same corrected tool, answered 1 and 2 the same way with the field at its cap's 71 px and its 440
+characters untouched -- the conversation paged and the prompt did not.
+
+`wheelentry` exists because a wheel aimed at the frame cannot distinguish forwarded from native:
+the transcript pages either way, and only a wheel that lands on the child can say whether the
+child was listened to.
+
+Three field notes on the methods themselves. A `WinMain` probe needs the script's `gui-probe`
+mode: `probe` links as a console image and the honest failure is `Unresolved external '_main'`,
+which is the linker saying the entry point is not the one it expected, not a broken toolchain.
+`probe` mode `cd`s to the object directory, so a relative source path becomes `Could not find
+file` there; absolute paths in both scripts, always. And a screenshot taken after the harness's
+idle timeout shows a desktop and no window -- one capture this session shows exactly that, and
+the numbers in the log beside it were taken while the window was still up, which is the kind of
+gap that only shows up when the picture is actually looked at.
+
+File transfer got one correction too. `WebClient.UploadFile` posts `multipart/form-data`, so a
+listener that saves the request body saves the framing around the file as well: 16437 bytes for a
+16239-byte PNG, with the image intact between the boundaries. `Invoke-WebRequest -Method Put
+-InFile` sends the raw body and arrived byte-exact, md5-checked both ends. The GET direction was
+already md5-checked at the destination before any file was put in place, which is why the two
+source trees are known to be identical to the commit each measurement was taken from.
+
+Gates around all of it: the three Linux configurations build and pass ctest; the era sweep is 246
+of 246 compile clean under Borland 5.02; gate98 reports the same 139 diagnostics in 12 files it
+did before the band and the field existed. The target built the field's sources itself, from the
+same bytes (`md5` checked at the destination), in about two minutes, and produced the same
+393216-byte image wine produced -- which, per the first entry above, is a fact about sizes and
+not about shas.
+
+
 Gates: OS/2 build rc 0, build id `dd72`, with `build.cmd` carrying the new `pmlink` mode; the
 probes are compiled by their own modes, not by the tree build. The comment change in
 `src/core/promptfile.cpp` is carried through the Linux builds, the era sweep and the selftest.

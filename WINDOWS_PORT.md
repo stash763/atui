@@ -1375,6 +1375,77 @@ Still to do, in order: `providers`, the biggest form in the kit, and `sessions` 
 driver-side `sessionsMenuChanged` hook, one per commit, plus that real-pointer pass across
 the six dialogs. "MSVC plus the classic driver" remains its own unmeasured question.
 
+**The "still to do" above has since been done, and what replaced it is furniture.** Both items
+closed on 2026-12-07: `providers` and `sessions` each had a target pass -- 18 runs and 19 runs on
+the box, the logs compared byte for byte against wine's, with the one number that cannot be
+compared recorded in the commit rather than smoothed over -- and the kit's eight dialogs all have
+Windows twins. The real-pointer pass is still owed by every one of them. The measurements are in
+`TESTING.md`; the plan-level facts are here because they changed what the next work is.
+
+Three things fell out of that stretch that are worth more than the dialogs themselves. The
+toolchain stopped needing wine: `BCC_NATIVE=1` runs `bcc-run.sh`'s modes with the box's own
+compiler, so a target build is a bash script over one HTTP fetch, and `BCC_RUN=0` separates
+"produce the image" from "run it", which is what a desktop session needs. `gui-build` stopped
+believing tlink32's exit status and started reading its report, after the linker wrote an image
+around seven unresolved externals and the script called that "linked" (both in `TESTING.md`).
+And the first linked `atui.exe` for Windows said, at the box's desktop, that it needs a terminal
+and there is not one -- a start-up gate written for stdout in a pipe, asked of a windowed front,
+because wine had been handing GUI images a free console all week. `frontNeedsTerminal()` is the
+seam, read from `windowed()`; the console paths were re-checked and are unchanged, and the box has
+not yet been asked whether the windowed image now comes up. That run belongs to the application's
+first windowed pass, which is below.
+
+**P7a -- the status band, on both hosts.** The windowed front returned nothing for
+`initStatusLine_`, so the kit's `status()` -- provider, model, permission mode -- went nowhere.
+It is now `hardwspm.cpp`'s shape: a static of the front's own, docked to the bottom of the client
+area, outside the grid, wearing the frame's colours, its height taken off the client area before
+the rows are counted. Its height comes from `GetTextMetrics` on the UI font and is refused if it
+falls outside the cell's limits; `SM_CYMENU`, which is what PM uses, is logged beside it. Both
+hosts answer 13 for the font and 19 for the menu strip, and the band follows every resize. The
+box adds a case wine could not show: cells are 15 high there, so the band is *shorter than a row
+of the grid*, and the layout is exact anyway. What it still owes is the composed sentence and the
+ellipsis, both of which need the application rather than the harness.
+
+**P7b -- the entry field, on both hosts.** A multiline `EDIT`, a child of the frame, docked above
+the band and outside the grid: the prompt in the shape PM gives it, the platform's control with
+the meanings taken out of the stream (Enter submits, Ctrl-T folds, PgUp/PgDn page the transcript,
+Alt chords go to the frame, the wheel pages the conversation and not the field), and `keysToPage`
+as PM's traffic light for the duration of a tvision modal. Its font is the cell's font, and a
+one-line strip has no scroll bar.
+
+The one thing the plan has to carry forward is that the field's height is a host measurement, not
+a constant: one text line is **19 px on wine and 21 px on the box**, the difference being entirely
+the cell font -- Courier 8x13 there, Fixedsys 8x15 here -- against an identical 1 px margin and
+4 px sunken edge. Two lines, three, and the cap's five follow the same arithmetic, and the cap
+itself is `pmKitPromptLines()`, clamped and never a literal. The rules the growth engine rests on
+were measured on the box rather than assumed from wine: hard breaks, the empty line a trailing
+break costs, a long word breaking inside itself, the strip shrinking back when a resize gives it
+room. Two SDK answers had to be measured because the hosts disagree -- `EM_GETRECT` returns FALSE
+with a correct rectangle on wine and TRUE with a correct rectangle on the box, and `WM_SETTEXT`
+notifies nobody on either -- and the first version of the credibility test asked the return code
+and fell back to an assumed margin on the machine where the call behaves as documented. Details
+and the instruments in `TESTING.md`.
+
+**What the furniture did not yet get is the same list it started with, and it is getting longer,
+not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
+the target thread, and neither a posted message nor this rig can reach it while the real pointer
+and keyboard are held elsewhere. The application itself has never run windowed on the box -- every
+number above is the harness, which is a smaller claim than it looks like and is why the next item
+is not a new widget. And nothing in `winui` has been built or run on anything older than Windows
+10: the era compilers produce the objects, `winuser.h` supplies the names, and the 98/NT/2000
+question for this front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the
+driver from the value a wheel driver delivers -- the sort of thing that will need checking rather
+than hoping.
+
+In order from here: the transcript's scrollbar (`SB_CTL`, driven by the existing
+`pmTranscriptExtent`/`pmTranscriptJump` seams), then the frame menu -- a real `MENU` whose
+`WM_COMMAND` injects the Alt chord the command table already answers, which is also what makes
+`sessionsMenuChanged` more than a name. Then the application windowed against a real provider,
+that real-pointer pass, and the older Windows targets. The Windows console gaps
+(`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc` with
+`Subsystem,5.01`) and the network link (`ws2_32.lib` for `atui.exe` itself) are unchanged from
+where they were.
+
 ## Open questions
 
 1. Generator, runtime library, `_WIN32_WINNT` floor -- the three decisions above
