@@ -1468,6 +1468,75 @@ arrows leave a 341 px trough, 25 of 41 lines is 207.9 px, and down the bar's own
 run ending against the trough's bottom border; three wheel notches later it had moved 75 px, where
 133 px of travel over 16 steps predicts 8.3 px a step.
 
+**P7d -- the frame's menu, on both hosts.** A Win32 frame has always had a menu and this one had
+none, so the windowed front answered its dialogs from chords alone and nothing on the screen said
+what the application could do. The bar is PM's -- `atuipm.rc`'s MENU 256, item for item and mnemonic
+for mnemonic, `~` spelled `&` -- with PM's ids: 1101..1110 for the commands, 1201 for the about box,
+and 1140 up for the conversations, sixteen seats because that is the store's cap
+(`src/tui/sessions.h:85`) and 1140..1155 is the range PM's `WM_COMMAND` answers (its `2368`).
+A pick is not a new path into the application: `WM_COMMAND` turns it into the Alt chord the command
+table already answers, exactly as `pmTakeCommand` does at `hardwspm.cpp:1020`, and the conversation
+rows are the payload-shaped exception, going to `pmMenuSessionChosen` as PM's rows go to their
+`2367`. What PM's menu has that this one cannot keep is the id of a *submenu* -- File 1100, Sessions
+1300, About 1200 -- because a Win32 popup has none: the driver's dump of its own live menu reports
+`id=-1` for all three, on both hosts.
+
+Built with `CreateMenu` and `AppendMenu` rather than from a resource, which is the first place this
+front departs from PM's mechanics on purpose. PM declares its menu in a resource because a PM frame
+with no resource segment does not come up at all and RC/2 was the only compiler in reach; here the
+label, its mnemonic and the keystroke behind it sit in the one table `takeCommand` reads, so an item
+and its chord cannot disagree without that being a line of code rather than a round trip to a
+machine that cannot check either half.
+
+The menu takes a strip off the client area, so the strip is measured rather than quoted: **20 px on
+the box, 19 on wine**, where `SM_CYMENU` -- the number PM uses, and the number the status band's own
+line still prints -- says 19 on both. The window grows by what the measurement says, before
+`ShowWindow`, and the grid is what it was: 80x25 in a 658x409 client on the box, 80x25 in 657x357 on
+wine. `SetMenu` provokes a `WM_SIZE` of its own and the constructor answers it twice in order --
+`80x25 -> 80x23 -> 80x25` on both hosts -- and nobody watches, because it happens before the window
+is visible.
+
+The box's numbers, from the image that box linked (sha256 checked after the copy out of its build
+directory, tree files hashed identical to the commit first):
+
+| | measured on the box |
+|---|---|
+| cost of the bar | 20 px, `658x409 -> 658x389`, repaid by growing the window |
+| the ten command ids | each logged as its chord (`command 1104 -> Alt-I settings`) and each dialog appeared, seen from outside as `#32770 "atui - Settings"` |
+| an id with no chord | `command 1199: no chord for it` |
+| rows after one New | `shown 2 of 2, active 1`, ids 1140 and 1141, the mark on 1141 |
+| a pick of row 1140 | `menu: session row 0`, then `shown 2 of 2, active 0` with the mark moved to 1140 |
+| a pick while a dialog is up | queued, not lost: `prompts closed, answer 2` then `settings opening` |
+| Alt-P at the keyboard | still `keyCode=1900`, still opens Providers |
+| the field's `EN_CHANGE` | still fires (`entry change chars 26 lines 1 h 21`) |
+| the transcript bar | still `18x375`, still disabled when the page fits, still answers `SB_LINEDOWN` |
+| resize | 900x700 -> `108x40 in a 884x641 client`; 500x300 -> `58x13`; the birth size -> `80x25` |
+
+Two things this increment can say about the menu that a screenshot of a bar cannot, and one of them
+is a correction.  **The popup is chrome, and only the target opens it.** A posted `SC_KEYMENU`
+carrying a mnemonic produced a real popup window on the box -- class `#32768`, 171x209 -- whose
+capture shows the File menu's eleven items in PM's order with the separators as gaps, and a second
+capture shows the Sessions popup after a conversation was created, 142x37 before and 150x81 after,
+with the system's own check mark beside the active row. Under wine neither `SC_KEYMENU` nor a posted
+`WM_NCLBUTTONDOWN` with `HTMENU` produced any popup at all. The same experiment split the other way
+too: `GetMenu` from a *second* process reads the whole menu on the target -- an outside witness for
+the id contract, every id and string in place -- while under wine it hands back a non-null handle
+whose item count reads 0 with no error set. Both comments in the code said the wine behaviour and
+labelled it Win32; both now say which host does which.
+
+And **an open menu stops the application**, which is worth having measured rather than assumed to be
+harmless: the last `wait #64` line before the popup is the last line for as long as it is open, and
+`wait #128` appears only after `WM_CANCELMODE`. The menu's loop is modal and owns the thread, exactly
+the shape the scrollbar thumb turned out to have, so the transcript waits for the menu the way it
+waits for a held thumb.
+
+What the menu did not buy is a keyboard route, and that is this driver's doing on both hosts. Every
+key message is translated for the grid and none is passed to `DefWindowProc`, which is the only thing
+that would put a window in menu mode, so F10 and the Alt mnemonics reach the application rather than
+the bar: the menu is a mouse affordance, and the keyboard path into the same commands is the chord
+table, which is measured. The pointer that would click it is the same owed real pointer the dialogs
+and the bar's mouse habits are waiting for.
+
 **What the furniture did not yet get is the same list it started with, and it is getting longer,
 not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
 the target thread, and neither a posted message nor this rig can reach it while the real pointer
@@ -1478,9 +1547,10 @@ is one code and an `SB_ENDSCROLL` and the drag is a single `SB_THUMBTRACK` for t
 thumb already had. A step is a step there -- that one arrow moved the view three lines and that one
 trough click went to the bottom -- but "it repeats at the platform's rate" and "a thumb follows the
 hand" are wine's measurements, and the mechanism is not measured either, only the difference,
-because `LogonUI` owns that box's keyboard and pointer. The application has meanwhile run windowed
-on the box -- band, prompt, submits, transcript and bar, closed by its close box with no process
-left -- but not with a provider: the image links no `ws2_32.lib`, so the lines its submits added to
+because `LogonUI` owns that box's keyboard and pointer -- and to that list the menu adds its items,
+which have been picked by message on both hosts and clicked by nobody. The application has meanwhile
+run windowed on the box -- band, prompt, submits, transcript, bar and menu, its dialogs opened by
+pick and dismissed again, closed by its close box with no process left -- but not with a provider: the image links no `ws2_32.lib`, so the lines its submits added to
 the transcript did not come from a session on the other end of a socket, and "a conversation, on a
 real screen" is still an open item. And nothing in `winui` has been built or run on anything older
 than Windows 10: the era compilers produce the
@@ -1488,10 +1558,9 @@ objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this fr
 `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a wheel driver
 delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the frame menu -- a real `MENU` whose
-`WM_COMMAND` injects the Alt chord the command table already answers, which is also what makes
-`sessionsMenuChanged` more than a name. Then the application windowed against a real provider,
-that real-pointer pass, and the older Windows targets. The Windows console gaps
+In order from here: the application windowed against a real
+provider, then the one real-pointer pass that the kit's dialogs, the bar's mouse habits and the
+menu's items all still owe, then the older Windows targets. The Windows console gaps
 (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc` with
 `Subsystem,5.01`) and the network link (`ws2_32.lib` for `atui.exe` itself) are unchanged from
 where they were.

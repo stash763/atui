@@ -7777,3 +7777,104 @@ the band, the field or the bar existed. Neither of this increment's two files is
 the Linux build's set, and both are compiled by Borland 5.02 -- the tool on both hosts, the driver
 on the box as well.
 
+
+## 2026-12-09 -- the frame's menu, and two things believed about Win32 that were only ever believed about wine
+
+`hardwwin.cpp` now builds a menu bar with PM's items and PM's ids -- 1101..1110, 1201, and 1140 up
+for the conversations -- and answers `WM_COMMAND` by injecting the Alt chord the application's
+command table already answers, the same translation `pmTakeCommand` performs at
+`tvision/source/tvision/hardwspm.cpp:1020`. A pick is therefore not a new door into the application,
+which is the property worth having: the two fronts cannot disagree about what a menu item means,
+because a menu item *is* a keystroke. `dialogs.cpp`'s `sessionsMenuChanged`, null until now with the
+reason that this front had no menu to keep in step, has a real builder beside the menu it keeps in
+step.
+
+Six verbs went into `entrydrive` for it: `menu` (read the frame's menu from outside), `menucmd <id>`
+(a posted `WM_COMMAND`: a pick with no mouse), `menupop <letter>` and `menuend` (`SC_KEYMENU`, and
+`WM_CANCELMODE` out of it), `menubar [x] [h]` (a posted `WM_NCLBUTTONDOWN` carrying `HTMENU`, which
+is what a click on the bar becomes), and `dlgclick <word> <text|#id>` (`BM_CLICK` to a dialog's
+button, the only way to change the store with no pointer, and therefore the only way to measure that
+the menu's rows follow it). `wins` came out of the failures and stays because it is the answer to
+"what is that window's class" for anything this tool did not make.
+
+Four instruments lied, in four different ways, and each one was about to be recorded as a fact about
+the front.
+
+`menu` printed **nothing at all** and nearly went into the notes as agreement. The format had
+`%*s[%d]` with a width argument and one `%s` fewer than there were string arguments, and Borland's
+`printf` takes its arguments in order without complaining: the first number printed was 4248298,
+which is not a width but the address of a string literal. Menu indentation is two literal spaces
+from a variable now. `wins` had the same disease in a smaller place and printed widths for windows
+whose `GetWindowRect` had failed, so the call is checked and the rectangle emptied when it fails.
+
+Dialogs are class **`#32770`**. The first `dlgclick` asked `FindWindowEx` for `#32768` and reported
+that a dialog which `xwininfo` could see did not exist; `wins` settled it, and the lookup now walks
+every top-level window matching a substring of the title, because a substring needs no quotes and
+BC5's startup splits arguments on spaces whatever the quoting looks like. The button may be named by
+text or by `#<control id>`: `dlgclick Sessions #1495` is the form that cannot disagree with a label.
+
+`Sessio&ns` has the mnemonic **n**, not s. `menupop s` produced no popup on the target and that was
+the tool's guess, not the menu's: `SC_KEYMENU 'n'` opened it first time. (It is the same letter the
+application's own chord for that dialog uses, which is how PM's resource was written and how this
+one is too.)
+
+And the box's build script stopped with two errors in `src/main.cpp`: `-DATUI_VERSION` was missing.
+The harness build script this one was adapted from drops it with a note that nothing in the compiled
+set reads it -- true of an image whose entry is `tvhello.cpp`, and quietly false of the application
+image, where `usage()` and the banner print it. A note that was true of a smaller build is a lie
+about a bigger one.
+
+The measurements. On the box the menu costs **20 px** of client area; on wine, 19; `SM_CYMENU`, the
+number PM asks and the number the status band's line still prints, says 19 on both. The window is
+grown by the measured number before it is shown, so the grid is what it was -- 80x25 in 658x409 on
+the box, in 657x357 on wine -- and `SetMenu`'s own `WM_SIZE` is visible in the log as a pair of lines
+that cancel out before the window appears:
+
+    resize: grid 80x25 -> 80x23 in a 658x389 client
+    menu: 3 items, 658x409 client before, 658x389 after: it costs 20 px
+    resize: grid 80x23 -> 80x25 in a 658x409 client
+
+Every id was picked, on both hosts. Each produced its chord line and its dialog, seen from outside
+as `win: 0x580450 #32770 "atui - Settings" ...`; `menucmd 1199` answered `command 1199: no chord for
+it` instead of vanishing; and the rows followed the store:
+
+    menu rows: shown 2 of 2, active 1        (after the dialog's New button)
+    menu rows:   [2] id=1140 "1. Session 1"
+    menu rows:   [3] id=1141 CHECKED "2. Session 2"
+    menu: session row 0                      (menucmd 1140)
+    menu rows: shown 2 of 2, active 0
+    menu rows:   [2] id=1140 CHECKED "1. Session 1"
+    menu rows:   [3] id=1141 "2. Session 2"
+
+Nothing that was already measured came loose: Alt-P at the keyboard still arrives as `keyCode=1900`
+and opens Providers, the field's `EN_CHANGE` still fires for a paste (`entry change chars 26 lines 1
+h 21`), the bar is still 18x375 and still answers `SB_LINEDOWN`, and three resizes still land on the
+arithmetic exactly -- `108x40 in a 884x641 client`, `58x13 in a 492x241`, `80x25 in a 658x409`. A
+pick taken while a dialog is up is queued rather than lost: the second pick's chord fired between
+`dialog: prompts closed, answer 2` and `dialog: settings opening`.
+
+Then the two corrections, which matter more than the list. **The popup and the outside read are the
+target's, not Win32's.** On the box a posted `SC_KEYMENU` opens a real popup -- `#32768`, 171x209 at
+the bar's left item -- and its capture shows the eleven items with their separators, while a second
+capture shows the Sessions popup at 142x37 before a conversation exists and 150x81 afterwards with
+the check mark beside the active row. Under wine, neither `SC_KEYMENU` nor a posted `HTMENU` click
+produced a popup of any kind. The read split the same way: on the box, `GetMenu` *from another
+process* returned `0x48a0423` and dumped the whole tree with every id correct, an outside witness for
+the contract the two fronts share; under wine the same call returned a non-null handle whose
+`GetMenuItemCount` said 0 with no error set. Both facts are now written per host in the driver's
+comment, in the tool's message, and in the commit that withdrew them, because before the box ran
+both had been recorded as properties of Win32 on wine's authority alone.
+
+One thing is the same on both hosts and it is the front's own doing: **the keyboard cannot open the
+menu**, because the window procedure translates every key message for the grid and passes none to
+`DefWindowProc`, which is the only thing that enters menu mode. So the bar is a mouse affordance and
+the keyboard route into its commands is the chord table. And an open menu holds the application the
+way a held thumb does -- the beat counter stands still while the popup is up (`wait #64` before, the
+same `wait #64` 1.5 s later, `wait #128` only after `WM_CANCELMODE`), which is the reason a handler
+that answers the menu must not need the application's frame of mind either.
+
+Gates: the three Linux configurations build and pass ctest; the era sweep is 246 of 246 compile clean
+under Borland 5.02; gate98 reports the same 139 diagnostics in 12 files it reported before any of
+this front's furniture existed. The driver and the tool are compiled by Borland 5.02 on both hosts,
+and the box's 244-unit build of the application image reported zero failures with its sha256 checked
+after the copy into the run directory.
