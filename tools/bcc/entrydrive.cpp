@@ -129,14 +129,23 @@ static void geom( void )
                 (unsigned) ES_AUTOVSCROLL,
                 ( GetWindowLong( entry, GWL_STYLE ) & ES_AUTOVSCROLL ) != 0,
                 (unsigned) ES_WANTRETURN, (unsigned) EM_GETRECT );
+        /* The return code and the rectangle, both printed, because they disagree
+         * between hosts in a way that this file's first version reproduced: it
+         * asked whether the call succeeded and printed "failed" under Wine, where
+         * the rectangle it had just filled in was correct.  The margin the driver
+         * budgets one line with is printed alongside, so the number the product
+         * used is visible next to the number this reader saw. */
+        {
+        BOOL r;
+
         fr.left = fr.top = fr.right = fr.bottom = 0;
-        if( SendMessage( entry, EM_GETRECT, 0, (LPARAM) &fr ) != 0 )
-            printf( "entry format rect: x %ld y %ld w %ld h %ld\n",
-                    (long) fr.left, (long) fr.top,
-                    (long) ( fr.right - fr.left ),
-                    (long) ( fr.bottom - fr.top ) );
-        else
-            fail( "EM_GETRECT" );
+        r = (BOOL) SendMessage( entry, EM_GETRECT, 0, (LPARAM) &fr );
+        printf( "entry format rect: x %ld y %ld w %ld h %ld; margin left %ld top %ld; EM_GETRECT returned %d, error %lu\n",
+                (long) fr.left, (long) fr.top,
+                (long) ( fr.right - fr.left ), (long) ( fr.bottom - fr.top ),
+                (long) fr.left, (long) fr.top, (int) r,
+                (unsigned long) GetLastError() );
+        }
         n = (int) SendMessage( entry, WM_GETTEXTLENGTH, 0, 0 );
         printf( "entry chars: %d\n", n );
         /* The count the driver grows on, read from outside its process: no
