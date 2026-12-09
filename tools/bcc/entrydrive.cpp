@@ -32,7 +32,10 @@
      entrydrive alt <letter>            WM_SYSKEYDOWN + WM_SYSCHAR, the Alt chord
      entrydrive click <x> <y>           a button press at client coordinates
      entrydrive framesize <w> <h>       resize the window without a mouse
-     entrydrive wheel <up|down> <y>     the wheel at a client y
+     entrydrive wheel <up|down> <y>     the wheel at a client y, sent to the frame
+     entrydrive wheelentry <up|down>    the wheel sent to the field, which is what
+                                        a wheel over the prompt is, and the only
+                                        way to see whether it is forwarded
 
    Text arguments are joined with single spaces, since BC5's startup splits the
    command line on them anyway.
@@ -194,7 +197,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -344,7 +347,35 @@ int main( int argc, char **argv )
         pt.y = y;
         ClientToScreen( frame, &pt );
         delta = strcmp( joined, "down" ) == 0 ? -120 : 120;
-        PostMessageA( frame, 0x020A, (WPARAM) ( (UINT) (SHORT) delta ),
+        /* WM_MOUSEWHEEL carries the delta in the HIGH word of wParam, which is
+         * not where a first guess put it: casting the delta straight to WPARAM
+         * lands it in the low word, and the driver's HIWORD read then sees 0 --
+         * neither up nor down, and it takes the down branch.  Measured: every
+         * wheel this tool sent arrived as tvision's mwDown, in both directions,
+         * until the shift was put in. */
+        PostMessageA( frame, 0x020A, (WPARAM) ( (UINT) (SHORT) delta << 16 ),
+                      MAKELPARAM( (short) pt.x, (short) pt.y ) );
+        }
+    else if( strcmp( cmd, "wheelentry" ) == 0 )
+        {
+        /* The same wheel, aimed at the entry instead of at the frame.
+         *
+         * Two verbs exist because the driver's rule is about which of the two
+         * scrolls: a wheel that arrives at the field is forwarded to the frame, so
+         * the transcript pages and the prompt stays where it is.  Sending the wheel
+         * to the frame -- as `wheel` does -- cannot tell those two outcomes apart,
+         * because the transcript pages either way.  This one lands on the child,
+         * which is where a wheel over the prompt actually lands, and the answer is
+         * read from whether the application saw a wheel event at all. */
+        const int y = argc > 3 ? atoi( argv[ 3 ] ) : 4;
+        POINT pt;
+        SHORT delta;
+
+        pt.x = 20;
+        pt.y = y;
+        ClientToScreen( entry, &pt );
+        delta = strcmp( joined, "down" ) == 0 ? -120 : 120;
+        PostMessageA( entry, 0x020A, (WPARAM) ( (UINT) (SHORT) delta << 16 ),
                       MAKELPARAM( (short) pt.x, (short) pt.y ) );
         }
     else
