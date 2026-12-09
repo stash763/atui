@@ -439,10 +439,18 @@ int main( int argc, char **argv )
              * handle, and GetScrollInfo answers with the position while its
              * return value says whether the structure was filled. */
             ret = GetScrollInfo( bar, SB_CTL, &si );
-            printf( "bar: at %d,%d size %dx%d in the client, screen %ldx%ld\n",
+            /* Both frames of reference, because the two ways this line gets used
+             * need different ones: the driver's own arithmetic is in its client,
+             * while a screenshot of the thumb is a rectangle of the screen.  The
+             * screen origin is here so the crop does not have to be guessed from
+             * the window's position plus an assumed border -- the error that made
+             * an early version of barprofile.py sample a column beside the bar and
+             * report the background as the thumb. */
+            printf( "bar: at %d,%d size %dx%d in the client, screen %ldx%ld at %ld,%ld\n",
                     (int) tl.x, (int) tl.y, (int) ( br.x - tl.x ),
                     (int) ( br.y - tl.y ),
-                    (long) ( rc.right - rc.left ), (long) ( rc.bottom - rc.top ) );
+                    (long) ( rc.right - rc.left ), (long) ( rc.bottom - rc.top ),
+                    (long) rc.left, (long) rc.top );
             printf( "bar: getinfo=%d flags=%04X range %d..%d page %u pos %d  visible=%d enabled=%d\n",
                     ret, (unsigned) si.fMask, si.nMin, si.nMax,
                     (unsigned) si.nPage, si.nPos,
