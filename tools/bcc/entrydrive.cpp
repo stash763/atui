@@ -476,7 +476,24 @@ int main( int argc, char **argv )
              * there with the drag held open forever.  A real mouse does not wait
              * for the application to finish thinking, and neither should the tool
              * that stands in for it.  Ordering is still guaranteed: posted
-             * messages go to one queue in the order they are posted. */
+             * messages go to one queue in the order they are posted.
+             *
+             * What a posted press is worth differs by host, and both were
+             * measured.  Under wine it behaves like a held button: 700 ms on the
+             * top arrow is 16 SB_LINEUPs, 2 s on the trough is 39 SB_PAGEDOWNs.
+             * On the Windows box the same posted press is ONE code and then
+             * SB_ENDSCROLL, and a bardrag reports a single SB_THUMBTRACK for the
+             * position the thumb already had -- the control's repeat timer and its
+             * thumb tracking consult state a message from another process does not
+             * carry (its thread's asynchronous mouse state, and the cursor's real
+             * position, which is the likely mechanism; this rig can show the
+             * difference but not prove the why, since the box will not take real
+             * input while LogonUI owns it).  So: on wine these verbs measure a
+             * held button; on Windows they measure one press and the code it
+             * produces.  A step is still a step -- the box's single SB_LINEUP moved
+             * the view 3 lines and the single SB_PAGEDOWN jumped to the bottom --
+             * but "it repeats at the right rate" and "a dragged thumb tracks"
+             * remain, on the box, owed to a hand or to SendInput. */
             if( strcmp( what, "down" ) == 0 )
                 PostMessageA( bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELONG( mid, y ) );
             else if( strcmp( what, "move" ) == 0 )
