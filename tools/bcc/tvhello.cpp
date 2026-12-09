@@ -1416,6 +1416,137 @@ static void saySessions( const char *when )
         }
 }
 
+/* ------------------------------------------------------------ the entry field --- */
+
+/* The four questions the driver asks the application on its own account.  In the
+   program they live in src/tui/app.cpp: pmKitPromptLines() is the settings value
+   that caps how tall the prompt strip may grow, and the other three are what the
+   entry field's Enter, PgUp/PgDn and Ctrl-T mean.  Here they are the same
+   questions, logged -- plus one line of the window that shows what arrived,
+   because "the driver's Enter reached the application" is a claim about two
+   layers of plumbing and a screenshot holding the same words in the strip and in
+   the grid is the shape of proof that does not depend on a log being believed. */
+
+static int  gSubmits  = 0;
+static int  gPages    = 0;
+static int  gThinking = 0;
+static char gLastSubmit[ 256 ] = "(none yet)";
+
+/* A static line the application can rewrite while the window is up.  TStaticText
+   owns the text it is given and frees it, and offers no setter, so the buffer is
+   allocated once here and written in place: one allocation, one free, and no
+   second free waiting at the desktop's destruction. */
+class LiveText : public TStaticText
+{
+public:
+    char *buf;
+
+    LiveText( const TRect& bounds, const char *t )
+        : TStaticText( bounds, t ), buf( 0 ) {}
+
+    void show( const char *t )
+        {
+        if( buf == 0 )
+            {
+            delete[] (char *) text;
+            buf = new char[ 128 ];
+            buf[ 0 ] = 0;
+            text = buf;
+            }
+        strncpy( buf, t, 127 );
+        buf[ 127 ] = 0;
+        drawView();
+        }
+};
+
+static LiveText *gEcho = 0;
+
+/* One log line per submit.  The strip can hold a hard newline, and a log line
+   that runs over is a line whose count cannot be compared between two hosts, so
+   the newlines are written as \\n and the byte count goes on the line too. */
+static void sayOneLine( const char *what, const char *text )
+{
+    char flat[ 3 * 80 ];
+    size_t w = 0, i;
+    int bytes = 0;
+
+    if( text == 0 )
+        {
+        say( "%s: (null)\n", what );
+        return;
+        }
+    for( i = 0; text[ i ] != '\0'; ++i )
+        ++bytes;
+    for( i = 0; text[ i ] != '\0' && w < sizeof flat - 5; ++i )
+        {
+        if( text[ i ] == '\n' )
+            {
+            flat[ w++ ] = '\\';
+            flat[ w++ ] = 'n';
+            }
+        else if( text[ i ] == '\r' )
+            {
+            flat[ w++ ] = '\\';
+            flat[ w++ ] = 'r';
+            }
+        else
+            flat[ w++ ] = text[ i ];
+        }
+    flat[ w ] = 0;
+    say( "%s: %d byte(s) [%s]\n", what, bytes, flat );
+}
+
+extern "C" {
+
+int pmKitPromptLines( void )
+{
+    /* ATUI_PROMPT_LINES is the settings dialog's answer for a run, and the
+       number the strip's growth is measured against: 1 says never grow, 3 and 5
+       say where it stops.  The clamps are the application's own (its
+       pmKitPromptLines is the raw setting); the driver clamps again, which is
+       the point of measuring a cap rather than trusting one. */
+    const char *env = getenv( "ATUI_PROMPT_LINES" );
+    int n = env != 0 ? atoi( env ) : 5;
+
+    if( n < 1 )
+        n = 1;
+    if( n > 40 )
+        n = 40;
+    return n;
+}
+
+void pmPromptSubmit( const char *text )
+{
+    ++gSubmits;
+    sayOneLine( "submit", text );
+    if( text != 0 )
+        {
+        strncpy( gLastSubmit, text, sizeof gLastSubmit - 1 );
+        gLastSubmit[ sizeof gLastSubmit - 1 ] = 0;
+        }
+    if( gEcho != 0 )
+        {
+        char line[ 128 ];
+        sprintf( line, "submit #%d: %.60s", gSubmits, gLastSubmit );
+        gEcho->show( line );
+        }
+}
+
+void pmTranscriptPage( int direction )
+{
+    ++gPages;
+    say( "page: %+d (%s), #%d\n", direction,
+         direction < 0 ? "up" : "down", gPages );
+}
+
+void pmToggleThinking( void )
+{
+    ++gThinking;
+    say( "thinking: toggle, #%d\n", gThinking );
+}
+
+} /* extern "C" */
+
 class TvHello : public TApplication
 {
 
@@ -2581,6 +2712,10 @@ static void runApp()
          (int) THardwareInfo::windowed(),
          (unsigned long) THardwareInfo::getButtonCount() );
     say( "desktop: %dx%d\n", TProgram::deskTop->size.x, TProgram::deskTop->size.y );
+    /* The knob the strip's growth is measured against, stated at the top of the
+     * log the same way the grid is: a run that does not say what ATUI_PROMPT_LINES
+     * reads cannot be compared with another run about where the strip stopped. */
+    say( "entry: the application's cap reads %d line(s)\n", pmKitPromptLines() );
 
     sprintf( line, "A %dx%d cell window: type, click, drag.",
              (int) THardwareInfo::getScreenCols(), (int) THardwareInfo::getScreenRows() );
@@ -2589,6 +2724,12 @@ static void runApp()
         "Escape quits.  The close box quits by sending Alt-X." ) );
     dialog->insert( new TStaticText( TRect( 2, 5, 52, 6 ),
         "Every event goes to tvhello.log." ) );
+    /* The entry field's evidence line: what the last Enter the driver caught
+       delivered to the application.  The strip is drawn by the driver and this is
+       drawn by the application, so the pair is the whole path -- words in the
+       field, the same words in the grid -- without a log having to be believed. */
+    gEcho = new LiveText( TRect( 2, 8, 62, 9 ), "submit: nothing yet" );
+    dialog->insert( gEcho );
     TProgram::deskTop->insert( dialog );
     TProgram::deskTop->draw();
     say( "drawn: the desktop and one dialog; now taking events\n" );
