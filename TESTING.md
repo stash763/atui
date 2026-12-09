@@ -7634,3 +7634,146 @@ not about shas.
 Gates: OS/2 build rc 0, build id `dd72`, with `build.cmd` carrying the new `pmlink` mode; the
 probes are compiled by their own modes, not by the tree build. The comment change in
 `src/core/promptfile.cpp` is carried through the Linux builds, the era sweep and the selftest.
+
+## 2026-12-09 -- the transcript's bar: 18 px on the box, 17 under wine, and a thumb that has to be measured twice
+
+The windowed front grew a vertical scroll bar along the right edge of the page, in
+`hardwspm.cpp`'s shape and answering through the seams it already had (`pmTranscriptExtent`,
+`pmTranscriptJump`, `pmTranscriptPage`). What is worth keeping from the increment is not that it
+works but the number of ways the two hosts disagree about a control that is three lines of
+`CreateWindow`.
+
+Both hosts, each asked directly -- wine and the box built the same bytes (the driver file
+md5-identical at the destination), and the box's image is the one it linked, sha256 `743ed40f26b5…`
+checked against its own build log after the copy out of a build directory that eats fresh images:
+
+    wine    scrollbar: 17 px wide (SM_CXVSCROLL), docked at x=640, 325 px high, right of the grid
+    target  scrollbar: 18 px wide (SM_CXVSCROLL), docked at x=640, 375 px high, right of the grid
+
+    wine    window: grid 80x25 cells of 8x13, client 657x357, entry 19 px, band 13 px, bar 17 px
+    target  window: grid 80x25 cells of 8x15, client 658x409, entry 21 px, band 13 px, bar 18 px
+
+An `SM_CXVSCROLL` a pixel wider, a client 1 px wider to pay for it, and 80 columns intact on both:
+640 px of grid plus the bar's own column, which is the whole design (PM's `3391` for the width the
+window asks, its `1203` for the same width subtracted before cells are counted). 375 is
+409 - 13 - 21, client minus band minus entry, and 325 is 357 - 13 - 19: the bar ends where the
+field begins, on both, without either one being told to.
+
+The fits case is the same claim in the other direction. One line of transcript in a 25-row page,
+`SBM_SETSCROLLINFO` with range 0..0 and `SIF_DISABLENOSCROLL`, and `GetScrollInfo`/`IsWindowEnabled`
+answer `range 0..0 page 0 pos 0 visible=1 enabled=0` on both hosts; the crop of the bar at that
+moment has no thumb in it at all. Eight submits later the same question answers
+`range 0..40 page 25 pos 16 enabled=1` on both.
+
+The thumb is where measurement pays. The arithmetic on the box: 375 px of bar, 17 px arrows, a 341
+px trough, 25 of 41 lines is 207.9 px. Down the bar's own screen rectangle -- taken from
+`bar info`, so the crop is the control and not a window position plus an assumed border -- the
+trough is the theme's 240/255 dither and the thumb is a flat run:
+
+    y 152..355  (204 px)  rgb(240,240,240)      the box, at pos 16, the bottom
+    y  77..280  (204 px)                        three wheel notches later, at pos 7
+
+75 px for nine steps of a 133 px travel, which is 8.3 px a step. Wine says the same thing at its
+own size, in the run its own numbers came from: 175 px of thumb where 25 of 41 lines in a 291 px
+trough predicts 177.4, its bottom border at 307 against a trough that ends at 308.
+
+The bar's verbs are PM's mapping, so an arrow is a wheel notch, the trough a page and the thumb a
+jump, and the step is the kit's: one `SB_LINEUP` moves the view 3 lines on wine and 3 lines on the
+box, which is `settings::wheelLines` arriving through a different door. A held arrow on wine is 16
+notches and the view falling 16, 13, 10, 7, 4, 1, 0; a held trough is 25 page-downs and
+`SB_ENDSCROLL` with the view at the bottom and no further; a dragged thumb says 16, 12, 7, 3, 0
+with the view behind it, `SBS_AUTOTRACK` having never been mentioned because it does not exist on
+this platform. On the box, none of those three holds -- see the next entry.
+
+Two resizes worth recording, because the bar is the part that shows a wrong extent. Grown to
+900x700: the box's client is 884x661, grid 108x41, bar 18x627, and the bar disables itself,
+`range 0..0 page 0` -- 41 lines fit a 41-row page. Shrunk to 500x300: client 484x261, bar 18x227,
+`range 0..48 page 15 pos 34`, the transcript reflowed from 41 lines to 49 over the narrower grid
+and the thumb's maximum with it. Back to the birth size and both hosts return to the first state
+exactly -- on the box, 658x409, bar 375, `range 0..40 page 25 pos 16`.
+
+That last one was nearly a false accusation. The first pass restored the window to the size in the
+driver's own "asking for" line, 674x446, and came back with an 80x**24** grid, which reads as a
+front that cannot survive a round trip. The driver grows the window at birth when the entry control
+reports a taller line than it planned --
+`entry: planned 19 px, the control says 21: the window is grown 2 px` -- so 446 was the size before
+the correction and 448 the window. Reading the size off the window itself restored 658x409 exactly.
+Two pixels, one row of text, and a wrong conclusion available to anyone who asks a script what the
+window was rather than asking the window.
+
+## 2026-12-09 -- the bar's four verbs, and three instruments that reported measurements they had not made
+
+`entrydrive` grew `bar <info|down|move|up|click> <y>`, `bardrag <y0> <y1> [n]`, `vsb <code> [pos]`
+and `vsbmany <code> <n>`. The split is the one every verb in that tool lives by: `bar` asks the
+control, so its hit-testing and mouse handling are in the loop, while `vsb` addresses the driver's
+`WM_VSCROLL` switch with the control out of the way and `vsbmany` sends a burst of them. A dead
+switch and a dead bar look the same from the outside, and the pair is how you tell which one you
+are reading; the burst exists because a held trough is a rate as well as a code.
+
+Three things had to break first, and all three are the same shape -- a tool printing something
+other than what it asked about.
+
+`bar info` printed `range 0..0 page 0 pos 0` and that was nearly recorded as the bar lying about
+the page. `GetScrollInfo` fills only the fields whose bit is set in `fMask`; the struct was memset
+and `fMask` set nothing, so the call was asked for nothing and the print printed the tool's own
+initialisation. With `SIF_ALL` the same bar answers `range 0..40 page 25 pos 16`.
+
+`bar down` never returned, and every step after it in the script measured nothing while a drag was
+held open forever. A scroll bar takes the mouse on its button-down and runs a message loop of its
+own until the button comes up, so `SendMessage` waits for a handler that does not return until the
+drag ends. The verbs post now, which is what a mouse does: it does not wait for the application to
+finish thinking. Ordering survives, because posted messages go to one queue in the order they are
+posted.
+
+And the liveness check was wrong in a way that manufactured a bug. `pgrep -f 'appo/atui.exe'` never
+matches under wine, because the process's `argv[0]` is `atui.exe` with no path in it, so a run of
+`bar down` reported the application dead over and over and a line reading *the trough kills the
+application* went into notes on the strength of it. `pgrep -x atui.exe`, and `entrydrive geom`
+finding the frame or not, say the process was alive through the press, the hold, the drag and a
+submit afterwards. It is worth being specific about why this mistake was so easy to make: the tool
+that asks a question and the tool that checks whether anyone is home were both wrong in the same
+direction, and the only thing that caught it was a third instrument -- the window manager's own
+list of windows -- disagreeing with both.
+
+The pixel reading got the same treatment. An early version decoded the PNG itself and sampled a
+column beside the bar, which is how a screenshot can be made to confirm anything; the profiler now
+cuts the column with netpbm, asks the decoder for the image's size, and refuses to profile a height
+it does not have rather than returning padding and calling it the bottom of the trough.
+
+Two facts about hosts, since the box refused what wine allowed. A press posted from another process
+repeats under wine and does not repeat on Windows: one code and an `SB_ENDSCROLL` at any hold
+length, and a `bardrag` produces a single `SB_THUMBTRACK` for the position the thumb already had.
+The likely mechanism is that the control's repeat timer and its thumb tracking consult state a
+cross-process message does not carry -- the target thread's asynchronous mouse state, and the real
+cursor position -- but that is the likely mechanism and not a measurement: nothing in this rig can
+put a cursor where the box's `LogonUI` will not lend one. What the box *did* answer is kept
+separate from what wine answered, in the docs and in the tool's own comment, so that the next
+person does not read wine's repeats as a fact about Windows.
+
+The last instrument to break was the harness around the driver. The driver counts its event-loop
+beats and logs every 512th, and the claim that "the application is not in its own loop while the
+bar holds the mouse" was resting on the absence of those lines -- at 20 ms a beat, ten seconds a
+line, an absence that could not distinguish a stall from an idle application. At every 64th beat
+the same experiment is legible:
+
+    wait #640 t=20 dirty=0 keys=0 mouse=0
+    vsb code=3   x39 in two seconds, no wait line among them
+    vsb code=8 pos w=0 l=2
+    wait #704 t=20 dirty=0 keys=0 mouse=0
+
+The application's wait loop really does stand aside while the bar has the button, which is why the
+handler answers the bar through functions that do not need the application's own frame of mind, and
+why a wheel event queued by an arrow waits in the queue until the hand lets go.
+
+PowerShell, once more and briefly, since it cost two runs: a double-quoted string containing
+`$n:` is a drive-qualified variable reference and the script does not run at all, so `${n}:`; and a
+`[System.Management.Automation.PSParser]::Tokenize` of the script on the box, before starting it,
+is cheaper than discovering that forty seconds later. Long sequences go in a script file run
+detached with its report in a file, because the remote tool caps a command at thirty seconds.
+
+Gates: the three Linux configurations build and pass ctest; the era sweep is 246 of 246 compile
+clean under Borland 5.02; gate98 reports the same 139 diagnostics in 12 files it reported before
+the band, the field or the bar existed. Neither of this increment's two files is in the sweep's or
+the Linux build's set, and both are compiled by Borland 5.02 -- the tool on both hosts, the driver
+on the box as well.
+

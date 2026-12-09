@@ -1426,19 +1426,69 @@ notifies nobody on either -- and the first version of the credibility test asked
 and fell back to an assumed margin on the machine where the call behaves as documented. Details
 and the instruments in `TESTING.md`.
 
+**P7c -- the transcript's bar, on both hosts.** Reaching the middle of a conversation meant a
+notch of the wheel or a page of PgUp. The page now has the vertical scroll bar along its right
+edge, and it is `hardwspm.cpp`'s design rather than a new one: a `SCROLLBAR` **child** of the frame
+(its `3367`), its width from the system (its `3364`), the window made that much wider than the grid
+so the bar costs pixels and not columns (its `3391`, `gCols * gCellPxW + gSbW`), the column
+subtracted by the same arithmetic that counts cells (its `1203`), and the bar's actions answered
+through the two seams the application already exported for it, with the arrow a wheel notch, the
+trough a page step and the thumb a jump (its `2784-2816`). It is not the frame's `WS_VSCROLL`:
+that style paints the whole client height -- over the entry and the band -- and takes its width out
+of the grid itself, two claims this arrangement does not have to defend because it does not make
+them.
+
+Two places where the Win32 code is knowingly not the same code. `SBS_AUTOTRACK` does not exist
+here: not a BC5 gap, since BC5's headers have no `WM_MOUSEWHEEL` either and this front names that
+one for it, but the style is in PM's headers and in no Win32 header (BC5's, and mingw-w64's, which
+carries every other `SBS_`). A Win32 bar sends `SB_THUMBTRACK` repeatedly during a drag with nothing
+to enable, so the behaviour is measured rather than styled -- writing `0x0040` from memory would
+have set `WS_CLIPCHILDREN` and left a claim with nothing behind it. And `SBM_SETSCROLLINFO` takes
+ints over a 0-based range, so PM's scaling above 32767 lines and its 1-based `pos + 1` (its
+`815-839`) have no counterpart here: the transcript's numbers go in as they come.
+
+The hosts, measured rather than translated. The box's numbers are its own: the image is the one
+that box linked, sha256 checked after the copy out of its build directory, from a tree whose
+`hardwwin.cpp` is md5-identical to the commit.
+
+| | wine | the box |
+|---|---|---|
+| `SM_CXVSCROLL` | 17 px | **18 px** |
+| client for 80x25 | 657x357, cells 8x13 | 658x409, cells 8x15 |
+| bar | 17x325 at x=640 | 18x375 at x=640 |
+| its column | 640 of grid + 17 = 657 | 640 of grid + 18 = 658 |
+| at birth, one line | `range 0..0 page 0`, `enabled=0` | the same |
+| after eight submits | `range 0..40 page 25 pos 16` | the same |
+| a wheel notch, and an arrow | 3 lines, `settings::wheelLines` | 3 lines |
+
+375 is 409 - 13 - 21: client minus band minus entry, so the bar ends where the field begins, which
+is also what the capture says. The thumb was checked against arithmetic rather than admired -- 17 px
+arrows leave a 341 px trough, 25 of 41 lines is 207.9 px, and down the bar's own screen rectangle
+(read from `bar info`, so the crop is the bar and not a guess beside it) the thumb is a flat 204 px
+run ending against the trough's bottom border; three wheel notches later it had moved 75 px, where
+133 px of travel over 16 steps predicts 8.3 px a step.
+
 **What the furniture did not yet get is the same list it started with, and it is getting longer,
 not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
 the target thread, and neither a posted message nor this rig can reach it while the real pointer
-and keyboard are held elsewhere. The application itself has never run windowed on the box -- every
-number above is the harness, which is a smaller claim than it looks like and is why the next item
-is not a new widget. And nothing in `winui` has been built or run on anything older than Windows
-10: the era compilers produce the objects, `winuser.h` supplies the names, and the 98/NT/2000
-question for this front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the
-driver from the value a wheel driver delivers -- the sort of thing that will need checking rather
-than hoping.
+and keyboard are held elsewhere. The bar's two mouse habits are on that list on the box and only
+there: a press posted from another process repeats under wine (16 arrow notches in 700 ms, 39 page
+steps in 2 s) and tracks a dragged thumb (16, 12, 7, 3, 0), while on the box the same posted press
+is one code and an `SB_ENDSCROLL` and the drag is a single `SB_THUMBTRACK` for the position the
+thumb already had. A step is a step there -- that one arrow moved the view three lines and that one
+trough click went to the bottom -- but "it repeats at the platform's rate" and "a thumb follows the
+hand" are wine's measurements, and the mechanism is not measured either, only the difference,
+because `LogonUI` owns that box's keyboard and pointer. The application has meanwhile run windowed
+on the box -- band, prompt, submits, transcript and bar, closed by its close box with no process
+left -- but not with a provider: the image links no `ws2_32.lib`, so the lines its submits added to
+the transcript did not come from a session on the other end of a socket, and "a conversation, on a
+real screen" is still an open item. And nothing in `winui` has been built or run on anything older
+than Windows 10: the era compilers produce the
+objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this front is open, with
+`WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a wheel driver
+delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the transcript's scrollbar (`SB_CTL`, driven by the existing
-`pmTranscriptExtent`/`pmTranscriptJump` seams), then the frame menu -- a real `MENU` whose
+In order from here: the frame menu -- a real `MENU` whose
 `WM_COMMAND` injects the Alt chord the command table already answers, which is also what makes
 `sessionsMenuChanged` more than a name. Then the application windowed against a real provider,
 that real-pointer pass, and the older Windows targets. The Windows console gaps
