@@ -326,7 +326,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany|menu|menucmd|menupop|menuend|dlgclick\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany|menu|menucmd|menupop|menuend|menubar|dlgclick|grid|wins\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -532,15 +532,17 @@ int main( int argc, char **argv )
         {
         /* The transcript's bar, driven by its own mouse messages.
          *
-         * Why messages and not the real pointer: the box's interactive session
-         * belongs to LogonUI and this host's XTEST is held by the screensaver,
-         * so no program here can move a real mouse.  What is left is to say what
-         * the mouse would say -- a WM_LBUTTONDOWN at the thumb, a few moves, a
-         * WM_LBUTTONUP -- and to treat the bar's replies as the measurement.  A
-         * bar that answers SB_THUMBTRACK with rising positions and moves the
-         * transcript with them has been shown to work, and the one thing this
-         * cannot show is that a hand finds the thumb one pixel wide; that stays
-         * owed, and it is the bar's ergonomics, not its arithmetic.
+         * Why messages and not the real pointer, which is reachable on both
+         * hosts after all -- XTEST on the wine host, SetCursorPos and
+         * mouse_event through PowerShell in the box's own session, both measured
+         * and written up with their date: a message names the pixel it means and
+         * arrives when it is told to, so a pass can ask the bar the same question
+         * two hundred times at a rate no hand keeps, and can ask about a pixel a
+         * hand would not aim at.  The real pointer is the witness that these
+         * messages are the ones a hand would send; it cannot be the only test,
+         * and this cannot be the witness for it.  What each arrangement does with
+         * a held button differs by host and is recorded where it was measured,
+         * because a comment is the wrong place to keep two timers straight.
          *
          * The y is the bar's own client coordinate (its height is the page's),
          * and the x is its middle: the thumb is the full width of the control. */

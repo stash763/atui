@@ -2294,8 +2294,12 @@ static void noteDialogText( HWND dlg, int elapsed )
  * importing it would be the kind of thing that links fine and fails to load on the
  * target.  What is measured here is the property that decides reachability, read from
  * the controls the resource compiler actually built; where the Tab key then walks is
- * the template's order, and a real keystroke on a machine that can take one remains
- * the measurement that has to wait. */
+ * the template's order.  This used to end by saying a real keystroke had to wait for
+ * a machine that could take one.  It does not: real keys arrive on both hosts now --
+ * a real Alt+P opens a dialog and a real Escape closes it, on the box and under wine,
+ * read out of the window list rather than believed -- so what is left owed is the
+ * smaller thing, walking this template's order with real Tab keys, which the rig can
+ * now do and has not yet. */
 /* A control's text, printed as characters where they are printable and as code
  * points where they are not: the template's own captions are ASCII and reading
  * "0052 0065 0073 0074 006F 0072 0065" out of a log to find out that a button says
