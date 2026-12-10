@@ -68,6 +68,11 @@
                                         top: a menu-bar click with no pointer
      entrydrive wins                    every top-level window with its class:
                                         the answer to what two verbs guessed at
+     entrydrive grid                    ask the driver to write the grid it is
+                                        showing into its own log: the transcript
+                                        has no outside reader (PrintWindow paints
+                                        nothing), so this is the box's only way to
+                                        see what the application actually says
 
    Text arguments are joined with single spaces, since BC5's startup splits the
    command line on them anyway.
@@ -344,6 +349,7 @@ int main( int argc, char **argv )
         && strcmp( cmd, "menu" ) != 0 && strcmp( cmd, "menucmd" ) != 0
         && strcmp( cmd, "menupop" ) != 0 && strcmp( cmd, "menuend" ) != 0
         && strcmp( cmd, "menubar" ) != 0 && strcmp( cmd, "wins" ) != 0
+        && strcmp( cmd, "grid" ) != 0
         && strcmp( cmd, "dlgclick" ) != 0 )
         {
         printf( "entrydrive: the frame has no entry field\n" );
@@ -854,6 +860,49 @@ int main( int argc, char **argv )
         printf( "menuend: popup %s after WM_CANCELMODE\n",
                 FindWindowExA( 0, 0, "#32768", 0 ) == 0 ? "gone" : "still up" );
         }
+    else if( strcmp( cmd, "grid" ) == 0 )
+        {
+        /* Ask the driver to write what it is showing into its own log.
+         *
+         * This verb exists because the transcript has no outside reader on the
+         * Windows target.  PrintWindow returns TRUE for the frame and paints a
+         * blank bitmap -- measured, with the pixel count in the pass log --
+         * because the grid is ExtTextOut'd from the driver's shadow and lives in
+         * no object the system can draw on request; the band is a static and can
+         * be read, the grid cannot, and there is no MSAA here to ask.  What the
+         * driver can do is say what it holds, so the request is a message and the
+         * answer is `grid:' lines in hardwwin.log beside all the other evidence.
+         *
+         * The message is the same registered string in both programs, which is
+         * what makes it the same message: RegisterWindowMessageA gives a string
+         * the same number for every caller and allocates well above WM_USER --
+         * measured on wine, 0xC02D twice for one string and 0xC02E for a string
+         * one character longer, with WM_USER at 0x0400 for scale.  The old
+         * spelling is deliberately not used: BC5's headers do not declare
+         * RegisterClipboardMessage at all, and in later SDKs it is not a call but
+         * the constant WM_USER+501, so the two spellings are two different
+         * messages that read the same in a source file. */
+        const UINT m = RegisterWindowMessageA( "atui.dumpgrid" );
+
+        if( m == 0 )
+            {
+            printf( "entrydrive: grid: RegisterWindowMessage failed, error %lu\n",
+                    (unsigned long) GetLastError() );
+            return 3;
+            }
+        if( m < 0xC000 )
+            {
+            /* Below the registered range means the two programs did not get the
+             * number they believe they share, and a dump that silently never
+             * happens is worse than a verb that refuses to post. */
+            printf( "entrydrive: grid: 0x%04X is not in the registered range: not posting\n",
+                    (unsigned) m );
+            return 3;
+            }
+        printf( "grid: posted 0x%04X to the frame; the rows come back in the driver's log\n",
+                (unsigned int) m );
+        PostMessageA( frame, m, 0, 0 );
+        }
     else if( strcmp( cmd, "dlgclick" ) == 0 )
         {
         /* Press a dialog's button: find the dialog by a word in its title, the
@@ -1070,7 +1119,7 @@ int main( int argc, char **argv )
 
     if( strcmp( cmd, "geom" ) != 0 && strcmp( cmd, "close" ) != 0
         && strcmp( cmd, "menu" ) != 0 && strcmp( cmd, "menupop" ) != 0
-        && strcmp( cmd, "menuend" ) != 0 )
+        && strcmp( cmd, "menuend" ) != 0 && strcmp( cmd, "grid" ) != 0 )
         {
         /* Let the target take what was posted before reading it back: the actions
          * post rather than send because a keyboard posts, and a geometry read one
