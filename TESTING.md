@@ -7959,3 +7959,41 @@ under Borland 5.02; gate98 reports its standing 139 diagnostics in 12 files. The
 built on the box reported `failures=0, objects=243` with its sha256 checked in the run directory
 after the copy, and the tree's `hardwwin.cpp` and `entrydrive.cpp` were hashed identical to the
 commit on the box before that build started.
+
+## 2026-12-09 -- reading the image back: what the networked front actually asks Windows for
+
+Nothing here is new code. It is `tdump`, the tool that has been in BC5's BIN all along, pointed at
+the images the two hosts built, because "the image links no `ws2_32.lib`" and "the image needs
+`ws2_32.lib`" were both sentences written without looking, and the second one is what the build
+script's comment said.
+
+The box's own image, the wine-built image, and the network-off image from the menu pass all import
+from four DLLs: `KERNEL32.dll`, `USER32.dll`, `GDI32.dll` and **`WSOCK32.dll`**. Not `ws2_32.dll`.
+The reason is in `C:\BC5\LIB`: `import32.lib` carries 74 entries bound to `WSOCK32.dll`, so
+`socket`, `send`, `select`, `recv`, `ioctlsocket`, `gethostbyname`, `WSAStartup` and their ten
+companions resolve there, and `ws2_32.lib` -- which does exist, and does name `WS2_32.dll` inside
+itself, with `mswsock.lib` beside it and no `wsock32.lib` anywhere -- is never reached. Proof
+that it is never reached: relinking the same 243 objects with `ws2_32.lib` struck out of the response file
+yields a `2596864`-byte image, byte count and all, with the same four DLLs, and running it says `NU`
+-- the same live model, the same prompt shape, the same thinking block at 136 characters. The flag
+still means something (`ATUI_HAVE_NETWORK=1` is what makes the program ask the question at all), and
+its library is now commented as the no-op it is rather than left to look load-bearing.
+
+The network-off image imports those same fourteen Winsock functions. `src/net` is in every link, as
+that target's comment has always said it had to be, so "network off" was never an import-level
+property: the sockets are in the binary either way and the define decides whether anything says
+`connect()` to them.
+
+The header claims, from `objdump -x` on both images: `Magic 010b (PE32)`, `Subsystem 2 (Windows
+GUI)`, `MajorSubsystemVersion 3, MinorSubsystemVersion 10`, `MajorOSystemVersion 1`,
+`MajorLinkerVersion 2` (tlink32's own). Subsystem 3.10 is Borland not stamping a floor, which is the
+opposite of every linker that came after it, and it means nothing in the file will tell Windows
+98 or 2000 that it is not for them. The import lists contain nothing that post-dates Windows 95 by name --
+`GetStringTypeW`, `GetVersionExA`, `QueryPerformanceCounter`, `CreatePipe`, `SetHandleCount` and the
+rest are all Win32 from the beginning, and the newest thing this front reaches for is
+`RegisterWindowMessageA`, older than the driver that uses it.
+
+That is an inspection, not a boot: whether the four DLLs on a 98 or a 2000 box answer all fourteen
+Winsock names, and what a 3.1 machine does when handed a PE32 image at all, remain to be measured on
+machines that can say. What it buys now is the knowledge that the era question for this front is a
+question about DLL contents and not about a linker's opinion.

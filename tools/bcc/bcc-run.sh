@@ -351,10 +351,21 @@ case "${1:-}" in
     # and leaving them out of the list is cheaper than trusting that.
     export BCC_EXTRA_SRCS=${BCC_EXTRA_SRCS:-'src/main.cpp src/core/*.cpp src/tui/*.cpp src/tools/*.cpp src/settings/*.cpp src/net/*.cpp src/platform/screen.cpp src/platform/bmpout.cpp src/platform/screen_none.cpp src/platform/appman.cpp src/platform/appman_none.cpp'}
     if [ "$BCC_NET" = 1 ]; then
-        # The socket library this installation ships is named ws2_32.lib: there is no
-        # ws32.lib or wsock32.lib in C:\BC5\LIB, which is the first thing a real
-        # network link has to agree with.  Untravelled so far -- nothing has linked a
-        # socket with Borland yet -- so the name is from the directory, not a build.
+        # Ask for the socket library by the only name this installation has --
+        # C:\BC5\LIB holds ws2_32.lib and mswsock.lib and no wsock32.lib -- and
+        # keep asking for it even though the measurement says it changes nothing:
+        # `tdump' of the linked image reports its sockets under WSOCK32.dll,
+        # because import32.lib carries 74 entries bound to that DLL and the
+        # linker resolves socket symbols there before it reaches ws2_32.lib.
+        # Deleting ws2_32.lib from the response file yields a byte-identical
+        # 2596864-byte image that still answers a live model (measured: it said
+        # `NU'), and the network-off image imports the same fourteen Winsock 1
+        # functions, since src/net is linked either way.  So the line is a
+        # statement of intent that the SDK happens to satisfy from a different
+        # DLL -- which is the friendlier of the two answers for an era target,
+        # because wsock32.dll is what Windows 98 ships and ws2_32.dll is an
+        # optional supplement there.  What it is not is a thing to discover the
+        # first time an older machine refuses to load something.
         export BCC_LINK_LIBS="${BCC_LINK_LIBS:-} ws2_32.lib"
     fi
     echo "gui-app: network $([ "$BCC_NET" = 1 ] && echo on || echo off), objects in $BCC_GUI_OUT, entry $entry"

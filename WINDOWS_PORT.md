@@ -1547,8 +1547,17 @@ but nothing had ever **linked** a Borland image with a socket in it, and the dif
 file that compiles and a program that talks is the difference this increment is about.
 
 Asking for it is one define (`BCC_NET=1`, which is `ATUI_HAVE_NETWORK=1` plus `ws2_32.lib` on the
-link line: the name this SDK ships, checked against `C:\BC5\LIB` before it was typed), and the first
-answer was a lie from the build system rather than from the platform -- see the commit, or
+link line), and the link line's own story is worth a sentence: `tdump` of the image the box linked
+reports its sockets under **`WSOCK32.dll`, not `ws2_32.dll`**, because BC5's `import32.lib` carries 74
+entries bound to that DLL and the linker resolves `socket`, `select` and `WSAStartup` there before it
+ever reaches `ws2_32.lib` -- deleting that library from the response file produces a byte-identical
+image that still answers a live model. The fourteen imported functions are all Winsock 1.1, which is
+the friendlier answer for an era target: `wsock32.dll` is what Windows 98 ships, `ws2_32.dll` is an
+optional supplement there. (And the network-off image imports exactly the same fourteen: `src/net` is
+in the link either way, so `ATUI_HAVE_NETWORK` was always about what the program asks of the sockets,
+never about whether they are in the binary.)
+
+The first answer to that one define was a lie from the build system rather than from the platform -- see the commit, or
 TESTING.md: an object cache keyed by mtime alone served the network-off objects to the network-on
 link, which linked cleanly, ran, and refused to talk. With the flags recorded in the cache's stamp,
 the same command takes 244 objects and 45 KB more image, and says so.
@@ -1584,6 +1593,16 @@ programs using the two spellings would have been shouting past each other at fix
 And the grid dump matters beyond this increment: it is how a Windows pass can be compared with a
 PM screen at all, since neither host's desktop can be looked at -- one is behind `LogonUI`, the other
 behind a screensaver.
+
+**One era-favourable fact fell out of reading the image, and it is the sort of thing nobody would
+have gone looking for.** Both hosts' images declare `MajorSubsystemVersion 3, MinorSubsystemVersion
+10` and an OS claim of `1.0` -- tlink32 does not stamp a modern floor, unlike every linker since, so
+nothing in the header is going to tell Windows 98 or 2000 that this binary is not for it. Their
+imports fit inside four DLLs (`KERNEL32`, `USER32`, `GDI32`, `WSOCK32`) and every name in them is a
+Windows 95-era classic -- the newest-looking thing the driver reaches for is `RegisterWindowMessageA`,
+older than the front it now serves. That is an inspection of an artifact, not a boot on old silicon:
+whether those four DLLs on a 98 or 2000 box answer every name, and what a 3.1 machine makes of a PE32
+image at all, are the next phase's measurements rather than this one's claims.
 
 **What the furniture did not yet get is the same list it started with, and it is getting longer,
 not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
