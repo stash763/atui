@@ -1537,6 +1537,54 @@ the bar: the menu is a mouse affordance, and the keyboard path into the same com
 table, which is measured. The pointer that would click it is the same owed real pointer the dialogs
 and the bar's mouse habits are waiting for.
 
+**P8 -- the transport, and the application conversing with a real model on a Windows screen.** The
+front has had everything but the thing it is for: every image this project linked for Windows was
+built with `ATUI_HAVE_NETWORK` off, so a submit added a line to the transcript and the line after it
+said *"This build of atui has no network transport"*. The transport itself is not new -- `src/net`
+is the same HTTP/1.1 state machine the OS/2 and POSIX builds compile, `sock_win.cpp` is its third
+spelling of four socket operations, and the test suite has run it over a real LAN through Winsock --
+but nothing had ever **linked** a Borland image with a socket in it, and the difference between a
+file that compiles and a program that talks is the difference this increment is about.
+
+Asking for it is one define (`BCC_NET=1`, which is `ATUI_HAVE_NETWORK=1` plus `ws2_32.lib` on the
+link line: the name this SDK ships, checked against `C:\BC5\LIB` before it was typed), and the first
+answer was a lie from the build system rather than from the platform -- see the commit, or
+TESTING.md: an object cache keyed by mtime alone served the network-off objects to the network-on
+link, which linked cleanly, ran, and refused to talk. With the flags recorded in the cache's stamp,
+the same command takes 244 objects and 45 KB more image, and says so.
+
+What that bought, on both hosts, against the model at `10.196.88.170:10001` (`Ternary-Bonsai-2-27B-PQ2`):
+
+| | wine | the Windows 10 box |
+|---|---|---|
+| the band, from the config file | `cpp \| Ternary-Bonsai-2-27B-PQ2  perm: in-project ok, a model checks the rest` | the same 95 bytes, hash `af95c474` |
+| first submit, 31 bytes | `> Reply with exactly the word PI.`, `[+] thinking (116 chars)`, then `PI` | identical, in the same rows |
+| second submit, 47 bytes | `> What is 7 times 6?...`, `thinking (88 chars)`, then `42` | identical |
+| the transcript's extent | 1 → 7 → 13 lines | 1 → 7 → 13 lines |
+| the Providers dialog | lists the model it fetched: `providers models, 1 row(s), chosen [Ternary-Bonsai-2-27B-PQ2_0.gguf]` | the same line, its window `#32770 "atui - Providers" 531x426` |
+| leave | `done:`, `destroy:`, no process | 39 paints, 1081 runs, `done:`, no process |
+
+The permission clause in the band changed from `asks outside` to `a model checks the rest` when the
+config gained a provider, which is the application's own model-backed judge switching on: with no
+transport there is nothing to ask, so the setting says so.
+
+**Reading the answer needed a new instrument, because Windows will not show one.** The first pass of
+the box's script called `PrintWindow` on the frame; it returned TRUE and produced a bitmap with one
+distinct colour in it. That is not a bug in the capture and not a locked-desktop artefact: the grid
+is `ExtTextOut`'d from the driver's shadow, so no part of it exists in an object the system can
+redraw on request, the band is a `STATIC` and can be read, the transcript cannot, and MSAA is not in
+this SDK. So the front is now able to say what it is holding: `entrydrive grid` posts a registered
+message and the driver writes the shadow out to its log, a row at a time, blanks cut and unprintables
+dotted. Every line in the table above came from that dump. Two details of it are worth keeping: the
+message is registered, so its number is allocated per session and differs between hosts -- `0xC02D`
+on wine, `0xC2A2` on the box -- which is exactly why `RegisterClipboardMessage` would have been the
+wrong spelling (in later SDKs it is not a call at all but the constant `WM_USER+501`, and two
+programs using the two spellings would have been shouting past each other at fixed addresses).
+
+And the grid dump matters beyond this increment: it is how a Windows pass can be compared with a
+PM screen at all, since neither host's desktop can be looked at -- one is behind `LogonUI`, the other
+behind a screensaver.
+
 **What the furniture did not yet get is the same list it started with, and it is getting longer,
 not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
 the target thread, and neither a posted message nor this rig can reach it while the real pointer
@@ -1549,21 +1597,22 @@ trough click went to the bottom -- but "it repeats at the platform's rate" and "
 hand" are wine's measurements, and the mechanism is not measured either, only the difference,
 because `LogonUI` owns that box's keyboard and pointer -- and to that list the menu adds its items,
 which have been picked by message on both hosts and clicked by nobody. The application has meanwhile
-run windowed on the box -- band, prompt, submits, transcript, bar and menu, its dialogs opened by
-pick and dismissed again, closed by its close box with no process left -- but not with a provider: the image links no `ws2_32.lib`, so the lines its submits added to
-the transcript did not come from a session on the other end of a socket, and "a conversation, on a
-real screen" is still an open item. And nothing in `winui` has been built or run on anything older
+run windowed on the box, end to end -- band, prompt, transcript, bar, menu, its dialogs opened by
+pick and dismissed again, and a real model answering on its screen (P8) -- closed by its close box
+with no process left, and with nothing outstanding in the front itself. What the box could not
+supply is the pointer and the keyboard, so the sentences still unmeasured there are the ones that
+need them. And nothing in `winui` has been built or run on anything older
 than Windows 10: the era compilers produce the
 objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this front is open, with
 `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a wheel driver
 delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the application windowed against a real
-provider, then the one real-pointer pass that the kit's dialogs, the bar's mouse habits and the
+In order from here: the one real-pointer pass that the kit's dialogs, the bar's mouse habits and the
 menu's items all still owe, then the older Windows targets. The Windows console gaps
 (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc` with
-`Subsystem,5.01`) and the network link (`ws2_32.lib` for `atui.exe` itself) are unchanged from
-where they were.
+`Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` there too -- the windowed
+image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from where they
+were.
 
 ## Open questions
 

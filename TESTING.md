@@ -7878,3 +7878,84 @@ under Borland 5.02; gate98 reports the same 139 diagnostics in 12 files it repor
 this front's furniture existed. The driver and the tool are compiled by Borland 5.02 on both hosts,
 and the box's 244-unit build of the application image reported zero failures with its sha256 checked
 after the copy into the run directory.
+
+## 2026-12-09 -- the application answers a real model on a Windows screen, and Windows refuses
+ to show it
+
+`BCC_NET=1 tools/bcc/bcc-run.sh gui-app` is Borland's spelling of "put a socket in this image":
+`ATUI_HAVE_NETWORK=1` on every compile and `ws2_32.lib` on the link, the name this SDK ships (there
+is no `wsock32.lib` or `ws32.lib` in `C:\BC5\LIB`, checked before it was typed). It is the first
+Borland image in the project with a transport in it. The layer itself was not in question -- the
+suite has run `sock_win.cpp` over a LAN through Winsock for weeks -- what had never happened was
+linking a program that could use it.
+
+The first attempt produced a clean build, a clean run, and a refusal:
+
+    This build of atui has no network transport, so there is nobody to ask.
+
+That is `src/core/ai.cpp`, the `ATUI_HAVE_NETWORK=0` answer, in an image whose link line said
+otherwise. The objects came from the previous network-off build: the cache's invalidation rule was
+"any header newer than the stamp", and a define is not a file's mtime, so two words in the
+environment were the difference between two images and the build system could not see either. A
+stale object is normally caught by the symbol it is missing; this one was caught by a sentence on
+the screen, which is the worst place. The flags a cache was filled under are now recorded in
+`.flags` beside its objects and a mismatch drops the cache the way a header change does. After that the same
+command takes 244 objects, 45 KB more image, and `strings` finds `WSAStartup` in it.
+
+The measurement, both hosts, against `http://10.196.88.170:10001/v1` -- `Ternary-Bonsai-2-27B-PQ2`,
+the live model the Linux and OS/2 passes use, reached from the box with `HTTP 200` on `/v1/models`
+before the application was blamed for anything. A config file with that provider, `ATUI_CONFIG` in
+the environment, a prompt pasted into the field and `WM_CHAR 0x0D` to submit -- no pointer, no
+keyboard, the same tool as always. The band came up reading `cpp | Ternary-Bonsai-2-27B-PQ2  perm:
+in-project ok, a model checks the rest  Ctrl-T thinking` -- **95 bytes, hash `af95c474`, the same on
+both hosts** -- and the two prompts produced, on wine and on the Windows 10 target identically:
+
+    grid row  0 |atui (M2): type a message and press Enter.|
+    grid row  2 |> Reply with exactly the word PI.|
+    grid row  4 |[+] thinking (116 chars)  click/Ctrl-T to expand|
+    grid row  6 |PI|
+    grid row  8 |> What is 7 times 6? Answer with the number only.|
+    grid row 10 |[+] thinking (88 chars)  click/Ctrl-T to expand|
+    grid row 12 |42|
+
+The transcript's extent moved 1 → 3 → 5 → 7 → 9 → 11 → 13 lines as the two turns streamed, the
+thinking blocks arrived at 116 and 88 characters, and the Sessions menu row took the
+conversation's title (`1140 CHECKED "1. Reply with exactly the word PI."`). The Providers dialog, opened by Alt-P
+with a provider live behind it, logged `providers models, 1 row(s), chosen
+[Ternary-Bonsai-2-27B-PQ2_0.gguf]` -- a list it fetched over a socket, on the box as on wine. The
+band's permission clause says `a model checks the rest` where the no-transport config said `asks
+outside`: the application's model-backed judge turns on with the transport, which is a nicer way for
+a status line to describe itself than any new instrument this pass could have added. Nothing already
+measured came loose: Alt-P, the field's `EN_CHANGE`, the bar's `SB_LINEDOWN`, the menu's rows, and
+`done:` / `destroy:` with no process afterwards (39 paints and 1081 runs on the box, against 7
+paints and 185 runs for the menu pass with nothing to say).
+
+**Those `grid row` lines are the increment's real finding, and they exist because Windows refuses to
+show its own windows.** The first version of the box's script captured the frame with `PrintWindow`,
+which returned TRUE and wrote a bitmap containing one distinct colour. Not a locked-desktop
+artefact, not a driver bug: the grid is `ExtTextOut`'d from the driver's shadow, so no part of it
+lives in an object the system can redraw on request; the band is a `STATIC` and can be read with
+`GetWindowText`, the transcript cannot; and MSAA is not available because BC5 has no `oleacc.h`. So
+the front grew a reader for its own screen -- `entrydrive grid` posts a registered message and the
+driver writes the shadow to its log, trailing blanks cut, unprintables dotted -- and every claim
+above is a line from that dump rather than a picture of one. The script's shot lines now print how
+many colours they found, so a blank capture cannot be filed as evidence again:
+
+    shot 02-answer.png (PrintWindow=True, 674 x 468, 1 distinct colours sampled: a blank, here)
+
+Two things about registered messages, both measured rather than read, because the first draft of
+this got them wrong in a way that would have worked on neither host. `RegisterClipboardMessage` is
+not in BC5's headers at all -- grep of the whole INCLUDE tree, nothing -- and in later SDKs it is
+not a call but the constant `WM_USER+501`, `0x05F5`: a program using the old name and a program
+using
+`RegisterWindowMessageA` would post and listen at two different numbers while both lines looked
+correct. And a registered number is allocated per session, so the two hosts differ: the driver
+reported **`0xC02D` under wine and `0xC2A2` on the box**, which is precisely why nothing may
+hardcode one. `entrydrive grid` refuses to post anything below `0xC000` rather than discover this
+again.
+
+Gates: the three Linux configurations build and pass ctest; the era sweep is 246 of 246 compile clean
+under Borland 5.02; gate98 reports its standing 139 diagnostics in 12 files. The networked image
+built on the box reported `failures=0, objects=243` with its sha256 checked in the run directory
+after the copy, and the tree's `hardwwin.cpp` and `entrydrive.cpp` were hashed identical to the
+commit on the box before that build started.
