@@ -7997,3 +7997,111 @@ That is an inspection, not a boot: whether the four DLLs on a 98 or a 2000 box a
 Winsock names, and what a 3.1 machine does when handed a PE32 image at all, remain to be measured on
 machines that can say. What it buys now is the knowledge that the era question for this front is a
 question about DLL contents and not about a linker's opinion.
+
+## 2026-12-10 -- the real pointer and the real keyboard, on both hosts
+
+Six increments of Windows passes drove this front with posted messages and left comments saying why:
+no program could reach a real mouse on either host. The note was carrying two things, one of them a
+self-inflicted wound that had made every pass on the box blind. The application had been launched
+there with `Start-Process -WindowStyle Hidden` since the beginning, and `SW_HIDE` in the startup
+struct survives the driver's one `ShowWindow( gWin, SW_SHOWNORMAL )`: `GWL_STYLE` read 0x04CF0000
+with `WS_VISIBLE` clear, the z-order walk (`GW_HWNDFIRST`/`GW_HWNDNEXT` from `GetShellWindow`)
+returned `[IME] "Default IME"` and `[Progman] "Program Manager"` and nothing else, and no pointer
+event could have landed on that window at any point in any pass. Launched without the flag the style
+is 0x14CF0000, and a `CopyFromScreen` of the same rectangle is 674x468 with 15 distinct colours in
+it, which is a menu bar reading `File Sessions About`, a transcript, an entry field and the band. The
+front had been behaving itself on that machine for weeks unseen.
+
+Two injectors, one per host, and one rule between them: **the injector is never the witness.** On
+the wine host, `xtestprobe` -- `XTestFakeMotionEvent`/`XTestFakeButtonEvent`/`XTestFakeKeyEvent`
+through `dlopen`, because XTEST 2.2 is present and the standing note that the screensaver held it was
+simply not true. On the box, where the desktop channel is dead, PowerShell calling user32:
+`SetCursorPos` and `mouse_event` and `keybd_event`, run in the box's own interactive session
+(`WinSta0\Default`, session 1, `UserInteractive True`; the console session 3 belongs to LogonUI,
+which is what the old note mistook for the whole story). Every event they send is read back through
+something the front owns -- `entrydrive geom|bar|wins|grid`, or `hardwwin.log` -- and every injector
+call prints its own line into the pass record, because a silent injector and a platform that refuses
+look identical in a log that only contains the answer. That rule paid for itself three times over;
+see the paragraph of self-corrections at the end.
+
+**The menu, by hand.** One real click on `File` at the bar's own coordinates produced popup
+`#32768` 171x209 at the client's top-left: the system's menu loop, entered by a mouse, which is the
+artefact that says a click arrived -- not focus, since the frame already held `_NET_ACTIVE_WINDOW`
+under wine while every posted `SC_KEYMENU` and `WM_NCLBUTTONDOWN HTMENU` did nothing of the kind.
+Seven more real clicks down the popup, and an eighth that doubled one row, produced `command 1101
+-> Alt-H help`, `1102 undo`, `1103 providers`, `1104 settings`, `1107 prompts`, `1105 theme` twice
+and `1106 switch model`, each with the dialog title it opened, each closed again by the driver's
+own close verb with `wins` confirming it went. The doubled row is the pass's arithmetic, not the
+bar's: it divided the popup's 209 px by the eleven rows it assumed rather than the rows the bar
+drew, and it is kept here because the alternative is a story in which the clicks were more precise
+than they were. `Sessions`
+opened 142x37 and `About` 130x28: heights that are their row counts, which is how a popup is known to
+have opened rather than having been imagined. Under wine the same walk produced 1101, 1102, 1103,
+1104, 1107, 1105, 1106 and 1110, and the last of them is how that instance left. On the box the pass
+ended the same way, a real click on the bottom row of `File`'s popup: `command 1110 -> Alt-X quit`,
+`done: 193 paints, 7127 runs, 9 keys, 5847 waits`, `destroy: the window is gone`, zero processes.
+
+**The field and the keyboard, by hand.** The edit's rectangle came from `FindWindowEx` and
+`GetWindowRect`, not from a guess: 658x21 at the foot of the client. A real click there, then real
+keystrokes, then `entry chars: 13`. A real Shift+Enter made it `entry chars: 15` and
+`entry lines: 2 (EM_GETLINECOUNT)` with the count of `entry: submit` lines still zero -- the newline
+stayed and nothing was sent, which is the property, and which retires the owed line "Shift+Enter has
+never been measured anywhere", its shift half being a `GetKeyState` that a real key reaches and a
+posted one never did. A real Enter then submitted, and on the box a typed 31-character prompt
+became `entry: submit 31 byte(s)`, `[+] thinking (136 chars)` and a `|PI|` row in the transcript.
+Real `Alt+P` opened `#32770 "atui - Providers" 531x426` and a real Escape closed it. Under wine the
+chord arrived at the driver as `key 1: vk=86 scan=2F ch=00 state=0002 -> keyCode=2F00`, the shift
+state in the same word that the
+posted chord leaves zero.
+
+**The bar's mouse habits, which is what the list actually owed.** A real click in free trough above
+the thumb is `SB_PAGEUP` and `SB_ENDSCROLL`, and the view went 26 to 3; below the thumb it is
+`SB_PAGEDOWN` and `SB_ENDSCROLL`, 0 to the bottom of the range. A real thumb grab and a
+fourteen-step drag is fourteen `SB_THUMBTRACK` at 3, 5, 7, 9, 10, 12, 14, 16, 18, 20, 22, 23, 25,
+26 then `SB_THUMBPOSITION` then `SB_ENDSCROLL`, with the transcript moving under each one; wine
+mirrors it going up. A thumb held without moving is one each of `SB_THUMBTRACK`,
+`SB_THUMBPOSITION`, `SB_ENDSCROLL` and no movement, correctly, and for two runs that behaviour was
+written down as "the bar does not repeat here" because the hold was 40 px above the bar's bottom
+edge and the thumb was 184 px tall and in the way. Held free trough, two real seconds and four, is
+the measurement the posted press could not make: **27 `SB_PAGEDOWN` in 2 s and 58 in 4 s on the
+box, 34 in 2 s and 70 in 4 s under wine** -- about 14 and 17 a second, which is the two hosts' own
+repeat settings talking rather than anything this front decides. It means the driver's comment
+about a held trough producing 39 page steps was right on both platforms and provable on neither by
+the method it was written with. One arrow click, measured from a parked position on a quiet
+transcript: `SB_LINEDOWN`, `SB_ENDSCROLL`, and the view moved three lines, and the top arrow undid
+exactly three (`0 -> 3`, `4 -> 1`), which is the wheel's step, because `hardwwin.cpp` sends
+`SB_LINEUP`/`SB_LINEDOWN` through `queueWheelStep` rather than giving them a step of their own. The
+wheel: three notches, nine lines, symmetric, on both hosts. On the box "on both hosts" includes a
+machine whose `GetSystemMetrics` answers `SM_MOUSEPRESENT 1`, `SM_CMOUSEBUTTONS 2` and
+`SM_MOUSEWHEELPRESENT 0`: three mouse devices are listed, the system says there is no wheel, and
+the notch arrives anyway and scrolls. A front that trusted that flag would be filing this as a
+platform refusal today.
+
+**What the box does genuinely refuse,** since the list still has to be the right one.
+`SetForegroundWindow` returns False once `Progman` holds it, so a keyboard measurement has to
+relaunch the application or catch the grace its creation window gets. `PrintWindow` on the frame
+returns TRUE and paints one flat colour, because the grid is not in the window's paint -- it is the
+driver's own shadow, blitted -- so the only honest capture is the desktop's bits. `WindowFromPoint`
+answers `[SysListView32] "FolderView"` for every point offered, including points deep inside the atui
+client, so hit-testing questions get answered by popups, movement and logs, and not by that call. And
+the windows-mcp desktop channel is dead on this machine: no `Screenshot`, no `Snapshot`, the control
+indicator unable to find a cursor, the last successful GUI completion some days before this pass.
+That is what the desktop channel costs, and it is why the injector is a PowerShell script.
+
+**Three bugs the pass found in its own instruments,** each of which produced a fake result that was
+one line from the record. The hidden window, above, twenty-odd passes of a front that had never been
+visible. Alias resolution in PowerShell, where a built-in alias beats a function of the same name:
+`function Where` was `Where-Object` and `function H` was `Get-History`, so a geometry reader returned
+nothing and an injector injected nothing, and the pass wrote down "0 codes" as the box's answer to a
+held button. And `xtestprobe` the binary was older than `xtestprobe.c`: it had no `hold` verb, so it
+answered the ask line and did nothing, and wine was about to be recorded as a platform where a held
+button does not repeat, which is the exact opposite of what it does. What guards each now: the
+injector prints what it did and the record keeps that line; a fill loop checks that the submit count
+moved before it measures the bar, and stops rather than clicking a disabled control
+(`enabled=0`, and the front's own extent line saying `(fits)`); and a pass that cannot print a verb
+it asked for says so, because the failure to find a verb and a refusal by a platform are the same
+silence until someone makes them different.
+
+What is left owed on this front is smaller and differently shaped than what was here: a real Tab walk
+through the dialog templates, which is now possible and has not been done; the era targets, which are
+a question about DLL contents; and the Windows console front, which has its own list.

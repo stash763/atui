@@ -159,12 +159,19 @@ Transfers are byte-identical -- SHA-256 verified in both directions, including a
 CRLF file and a 2 MB binary -- at ~26 MB/s.
 
 **The windows-mcp desktop** carries anything with a screen. `Screenshot`,
-`Snapshot` with the UIA tree, and real mouse/keyboard input all work.
+`Snapshot` with the UIA tree, and real mouse/keyboard input all worked when this section was written,
+which is the tense the sentence needs now: on the box the WinUI passes use, the desktop channel had
+stopped answering days before 2026-12-10 -- no `Screenshot`, no `Snapshot`, the control indicator
+unable to find a cursor -- and its two jobs went to PowerShell running in the interactive session the
+application's windows live in. `System.Drawing`'s `CopyFromScreen` does the picture; user32's
+`SetCursorPos`, `mouse_event` and `keybd_event` do the hand, measured on both hosts: a real click
+opening a popup, a real thumb dragged in fourteen steps, a real Enter submitting a prompt
+(`TESTING.md`, 2026-12-10).
 
 The division is not a preference, it is a limit: an SSH session on Windows has no
 usable console for a TUI, so `atui.exe`'s interface cannot be exercised over SSH.
-Build and self-test over SSH; **run and look at the TUI through windows-mcp**, by
-launching a console window on the desktop and screenshotting it.
+Build and self-test over SSH; **run and look at the TUI through the desktop**, by launching a window
+on it and taking the screen -- whichever of the two ways the desktop is answering that week.
 
 Two notes on the SSH setup. Password auth is driven by an `expect` wrapper today,
 which is fine but clumsy -- `sftp -b` batch mode cannot use it at all, because
@@ -1534,8 +1541,10 @@ What the menu did not buy is a keyboard route, and that is this driver's doing o
 key message is translated for the grid and none is passed to `DefWindowProc`, which is the only thing
 that would put a window in menu mode, so F10 and the Alt mnemonics reach the application rather than
 the bar: the menu is a mouse affordance, and the keyboard path into the same commands is the chord
-table, which is measured. The pointer that would click it is the same owed real pointer the dialogs
-and the bar's mouse habits are waiting for.
+table, which is measured. The pointer that would click it has since arrived: a real click on the bar
+enters the system's menu loop on both hosts and every row picks the item its chord picks, which is
+2026-12-10 in `TESTING.md`. What is still missing is the keyboard route into the bar, and that stays
+this driver's choice rather than an instrument it did not have.
 
 **P8 -- the transport, and the application conversing with a real model on a Windows screen.** The
 front has had everything but the thing it is for: every image this project linked for Windows was
@@ -1604,34 +1613,35 @@ older than the front it now serves. That is an inspection of an artifact, not a 
 whether those four DLLs on a 98 or 2000 box answer every name, and what a 3.1 machine makes of a PE32
 image at all, are the next phase's measurements rather than this one's claims.
 
-**What the furniture did not yet get is the same list it started with, and it is getting longer,
-not shorter.** Shift+Enter has never been measured anywhere: its shift half is a `GetKeyState` on
-the target thread, and neither a posted message nor this rig can reach it while the real pointer
-and keyboard are held elsewhere. The bar's two mouse habits are on that list on the box and only
-there: a press posted from another process repeats under wine (16 arrow notches in 700 ms, 39 page
-steps in 2 s) and tracks a dragged thumb (16, 12, 7, 3, 0), while on the box the same posted press
-is one code and an `SB_ENDSCROLL` and the drag is a single `SB_THUMBTRACK` for the position the
-thumb already had. A step is a step there -- that one arrow moved the view three lines and that one
-trough click went to the bottom -- but "it repeats at the platform's rate" and "a thumb follows the
-hand" are wine's measurements, and the mechanism is not measured either, only the difference,
-because `LogonUI` owns that box's keyboard and pointer -- and to that list the menu adds its items,
-which have been picked by message on both hosts and clicked by nobody. The application has meanwhile
-run windowed on the box, end to end -- band, prompt, transcript, bar, menu, its dialogs opened by
-pick and dismissed again, and a real model answering on its screen (P8) -- closed by its close box
-with no process left, and with nothing outstanding in the front itself. What the box could not
-supply is the pointer and the keyboard, so the sentences still unmeasured there are the ones that
-need them. And nothing in `winui` has been built or run on anything older
-than Windows 10: the era compilers produce the
-objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this front is open, with
-`WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a wheel driver
+**What the furniture owed, the 2026-12-10 real-input pass paid.** Shift+Enter, the bar's repeat and
+thumb tracking, and the menu's items were all unmeasured for one reason, and that reason had two
+halves. The box's interactive session was reachable throughout (`WinSta0\Default`, session 1, with
+user32 called from PowerShell inside it); what was not true was that the application was on screen
+in it. Every pass there had launched it with `-WindowStyle Hidden`, and `SW_HIDE` in the startup
+struct outlives the driver's one `ShowWindow`, so `WS_VISIBLE` was clear, the z-order held only
+`Progman`, and no event had anything to land on. With a visible window and real input on both
+hosts: Shift+Enter puts a newline in the field and sends nothing, and Enter sends it; a held trough
+repeats at the platform's own rate, 27 page steps in two real seconds on the box and 34 under wine;
+a thumb follows a fourteen-step drag with fourteen `SB_THUMBTRACK` and a closing
+`SB_THUMBPOSITION`; one arrow click is three lines on both hosts, because an arrow is a wheel step
+in this driver; and every item of the menu opens by click exactly what it opens by chord, the quit
+at the bottom included. The numbers, and the three instrument bugs that came within one line of
+recording the opposite, are in `TESTING.md` under that date. What remains of this list is different
+in kind. A real Tab walk through the kit's dialog templates is now possible and has not been done;
+the dialogs themselves have been opened by a real click and dismissed by a real Escape. The
+end-to-end run (P8) has been repeated with a hand on it since: prompt typed, the model's answer on
+the screen, and out by a real click on the menu's Quit, `destroy: the window is gone`, no process
+left. And nothing in `winui` has been built or run on anything older than Windows 10: the era
+compilers produce the objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this
+front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a
+wheel driver
 delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the one real-pointer pass that the kit's dialogs, the bar's mouse habits and the
-menu's items all still owe, then the older Windows targets. The Windows console gaps
-(`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc` with
-`Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` there too -- the windowed
-image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from where they
-were.
+In order from here: the older Windows targets, then the dialog tab walk by real Tab keys. The
+Windows console gaps (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc`
+with `Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` there too -- the
+windowed image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from
+where they were.
 
 ## Open questions
 
