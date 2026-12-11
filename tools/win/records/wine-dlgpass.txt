@@ -1,0 +1,192 @@
+frame up after 1s
+  atui.exe   sha256 1b16f0923705e6ab2bb42ec557f4f238d207e0ed0dd8dfddf4b3d3e3a492992b
+  entrydrive sha256 a0e9430ac617e28f6021183a9a0ce7444e2537b63233c51a22213e978cb2c927
+  probe      sha256 754aaaf4cd0d7ece9987cdf38033ce86033f122ee43e70b27a4682ad3fbcc725
+  atui.ini sha256 at start: cf6bdbcf02b59b9e
+
+=== 1. what a conversation row does, so the old confusion cannot come back
+  windows titled Sessions before: no
+  after menucmd 1140 (kSessRows: a conversation row, not a dialog):
+    windows titled Sessions: no
+    log: menu: session row 0|
+    focus: [Edit] id=1401 TABSTOP <---- focused 0x0001005A ""
+
+=== 2. DLG_SESSIONS by the command that opens it (kCmdSessions = 1108, "Manage...")
+  expectation from dialogs.rc, written before the window exists: 10 controls;
+  the ones that should carry a live stop are list, title edit, New, Rename, Delete, Switch, Cancel = 7
+    focus:    1[Static] id=1491         GROUP 0x0001007C "Each session is its own conversation. Current: 1"
+    focus:    2[Static] id=1492         GROUP 0x0001007E "New starts a conversation and moves you into it."
+    focus:    3[ListBox] id=1493 TABSTOP <---- focused 0x00010080 ""
+    focus:    4[Static] id=65535         GROUP 0x00010082 "Title:"
+    focus:    5[Edit] id=1494 TABSTOP GROUP 0x00010084 ""
+    focus:    6[Button] id=1495 TABSTOP GROUP 0x00010086 "&New"
+    focus:    7[Button] id=1496 TABSTOP 0x00010088 "&Rename"
+    focus:    8[Button] id=1497 TABSTOP 0x0001008A "&Delete"
+    focus:    9[Button] id=1 TABSTOP GROUP 0x0001008C "Switch"
+    focus:   10[Button] id=2 TABSTOP 0x0001008E "Cancel"
+  live stops: 7 (the expectation was 7)
+  what carries one: [ListBox] id=1493 TABSTOP <---- focused 0x00010080 "" [Edit] id=1494 TABSTOP GROUP 0x00010084 "" [Button] id=1495 TABSTOP GROUP 0x00010086 "&New" [Button] id=1496 TABSTOP 0x00010088 "&Rename" [Button] id=1497 TABSTOP 0x0001008A "&Delete" [Button] id=1 TABSTOP GROUP 0x0001008C "Switch" [Button] id=2 TABSTOP 0x0001008E "Cancel" 
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 1 : [Edit] id=1494 TABSTOP GROUP <---- focused 0x00010084 ""
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 2 : [Button] id=1495 TABSTOP GROUP <---- focused 0x00010086 "&New"
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 3 : [Button] id=1496 TABSTOP <---- focused 0x00010088 "&Rename"
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 4 : [Button] id=1497 TABSTOP <---- focused 0x0001008A "&Delete"
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 5 : [Button] id=1 TABSTOP GROUP <---- focused 0x0001008C "Switch"
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 6 : [Button] id=2 TABSTOP <---- focused 0x0001008E "Cancel"
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 7 : [ListBox] id=1493 TABSTOP <---- focused 0x00010080 ""
+      XTEST: keycode 23 pressed and released (not observed here)
+    Tab 8 : [Edit] id=1494 TABSTOP GROUP <---- focused 0x00010084 ""
+      XTEST: keycode 23 with shift pressed and released (not observed here)
+    Shift+Tab 1 : [ListBox] id=1493 TABSTOP <---- focused 0x00010080 ""
+      XTEST: keycode 23 with shift pressed and released (not observed here)
+    Shift+Tab 2 : [Button] id=2 TABSTOP <---- focused 0x0001008E "Cancel"
+  the dialog that changes under you: New, id 1495, sent as a button message (BM_CLICK: no reader here gives a child's rectangle to click)
+    log: menu rows: shown 2 of 2, active 1|menu rows:   [0] id=1108 "&Manage..."|menu rows:   [1] id=0 separator grayed ""|menu rows:   [2] id=1140 "1. Session 1"|
+    live stops after New: 7 (was 7)
+  windows left after Escape: no
+
+=== 3. Alt+letter pressed in every dialog
+  the letters are the ones some control somewhere is named for, plus q, which nothing claims.
+--- Switch model (mnemonics declared in the template: none)
+    alt-c : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-d : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-e : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-i : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-m : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-n : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-o : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-q : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-r : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-s : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-t : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+    alt-y : nothing in the log  focus [ListBox] id=1411 TABSTOP <---- focused 0x0002008C ""
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Theme (mnemonics declared in the template: &Classic &Dark)
+    alt-c : nothing in the log  focus [Button] id=1422 TABSTOP GROUP CHECKED <---- focused 0x0003008A "&Classic"
+    alt-d : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-e : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-i : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-m : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-n : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-o : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-q : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-r : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-s : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-t : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+    alt-y : nothing in the log  focus [Button] id=1423 TABSTOP CHECKED <---- focused 0x0003008C "&Dark"
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Settings (mnemonics declared in the template: none)
+    alt-c : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-d : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-e : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-i : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-m : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-n : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-o : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-q : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-r : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-s : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-t : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+    alt-y : nothing in the log  focus [Edit] id=1431 TABSTOP GROUP <---- focused 0x0004008E ""
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Undo a file change (mnemonics declared in the template: &Restore &Discard)
+    alt-c : nothing in the log  focus [ListBox] id=1452 TABSTOP <---- focused 0x000200A6 ""
+    alt-d : log [dialog: undo discard with no row chosen|]  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-e : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-i : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-m : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-n : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-o : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-q : nothing in the log  focus [Button] id=1454 TABSTOP <---- focused 0x000200A0 "&Discard"
+    alt-r : log [dialog: undo restore with no row chosen|]  focus [Button] id=1453 TABSTOP <---- focused 0x000200A2 "&Restore"
+    alt-s : nothing in the log  focus [Button] id=1453 TABSTOP <---- focused 0x000200A2 "&Restore"
+    alt-t : nothing in the log  focus [Button] id=1453 TABSTOP <---- focused 0x000200A2 "&Restore"
+    alt-y : nothing in the log  focus [Button] id=1453 TABSTOP <---- focused 0x000200A2 "&Restore"
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Prompts (mnemonics declared in the template: &Include &Edit &Reload)
+    alt-c : nothing in the log  focus [Button] id=1461 TABSTOP CHECKED <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-d : nothing in the log  focus [Button] id=1461 TABSTOP CHECKED <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-e : left for section 6: it starts an editor and that one goes last
+    alt-i : nothing in the log  focus [Button] id=1461 TABSTOP <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-m : nothing in the log  focus [Button] id=1461 TABSTOP <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-n : nothing in the log  focus [Button] id=1461 TABSTOP <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-o : nothing in the log  focus [Button] id=1461 TABSTOP <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-q : nothing in the log  focus [Button] id=1461 TABSTOP <---- focused 0x000300A0 "&Include the host brief (what this machine is)"
+    alt-r : log [dialog: prompts widest text 281 px in 381 px of control 1462|dialog: prompts filled, 0 line(s), brief 1, editor [notepad.exe]|]  focus [Button] id=1468 TABSTOP <---- focused 0x00020096 "&Reload"
+    alt-s : nothing in the log  focus [Button] id=1468 TABSTOP <---- focused 0x00020096 "&Reload"
+    alt-t : nothing in the log  focus [Button] id=1468 TABSTOP <---- focused 0x00020096 "&Reload"
+    alt-y : nothing in the log  focus [Button] id=1468 TABSTOP <---- focused 0x00020096 "&Reload"
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Providers (mnemonics declared in the template: &Resend thinking in history)
+    alt-c : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-d : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-e : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-i : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-m : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-n : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-o : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-q : nothing in the log  focus [ListBox] id=1472 TABSTOP <---- focused 0x00030094 ""
+    alt-r : nothing in the log  focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x00030080 "&Resend thinking in history"
+    alt-s : nothing in the log  focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x00030080 "&Resend thinking in history"
+    alt-t : nothing in the log  focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x00030080 "&Resend thinking in history"
+    alt-y : nothing in the log  focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x00030080 "&Resend thinking in history"
+  Escape after the letters: closed on the first press: yes; on the second: yes
+--- Sessions (mnemonics declared in the template: &New &Rename &Delete)
+    alt-c : nothing in the log  focus [ListBox] id=1493 TABSTOP <---- focused 0x0006008A ""
+    alt-d : log [dialog: sessions status [Pick a row first.]|]  focus [Button] id=1497 TABSTOP <---- focused 0x0004007E "&Delete"
+    alt-e : nothing in the log  focus [Button] id=1497 TABSTOP <---- focused 0x0004007E "&Delete"
+    alt-i : nothing in the log  focus [Button] id=1497 TABSTOP <---- focused 0x0004007E "&Delete"
+    alt-m : nothing in the log  focus [Button] id=1497 TABSTOP <---- focused 0x0004007E "&Delete"
+    alt-n : log [menu rows: shown 3 of 3, active 2|menu rows:   [0] id=1108 "&Manage..."|menu rows:   [1] id=0 separator grayed ""|menu rows:   [2] id=1140 "1. Session 1"|]  focus [Button] id=1495 TABSTOP GROUP <---- focused 0x00110082 "&New"
+    alt-o : nothing in the log  focus [Button] id=1495 TABSTOP GROUP <---- focused 0x00110082 "&New"
+    alt-q : nothing in the log  focus [Button] id=1495 TABSTOP GROUP <---- focused 0x00110082 "&New"
+    alt-r : log [dialog: sessions status [Pick a row first.]|]  focus [Button] id=1496 TABSTOP <---- focused 0x00040080 "&Rename"
+    alt-s : nothing in the log  focus [Button] id=1496 TABSTOP <---- focused 0x00040080 "&Rename"
+    alt-t : nothing in the log  focus [Button] id=1496 TABSTOP <---- focused 0x00040080 "&Rename"
+    alt-y : nothing in the log  focus [Button] id=1496 TABSTOP <---- focused 0x00040080 "&Rename"
+  Escape after the letters: closed on the first press: yes; on the second: yes
+
+=== 4. the two checkboxes three ways, with their own state as the witness
+--- Prompts's checkbox, id 1461, letter i
+  open            : focus: thread focus [Button] id=1461 TABSTOP CHECKED <---- focused 0x0011007C "&Include the host brief (what this machine is)"
+  after alt-i : focus: thread focus [Button] id=1461 TABSTOP <---- focused 0x0011007C "&Include the host brief (what this machine is)"
+  after again     : focus: thread focus [Button] id=1461 TABSTOP CHECKED <---- focused 0x0011007C "&Include the host brief (what this machine is)"
+  after a click   : focus: thread focus [Button] id=1461 TABSTOP <---- focused 0x0011007C "&Include the host brief (what this machine is)"  log 
+  Escape closed it: yes
+--- Providers's checkbox, id 1481, letter r
+  open            : [Button] id=1481 TABSTOP 0x000500A8 "&Resend thinking in history"
+  after alt-r : focus: thread focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x000500A8 "&Resend thinking in history"
+  after again     : focus: thread focus [Button] id=1481 TABSTOP <---- focused 0x000500A8 "&Resend thinking in history"
+  after a click   : focus: thread focus [Button] id=1481 TABSTOP CHECKED <---- focused 0x000500A8 "&Resend thinking in history"  log 
+  Escape closed it: yes
+
+=== 5. Enter and Escape as keys, each step checking its window is there
+  atui.ini sha256 before: cf6bdbcf02b59b9e
+  Sessions, fresh: Escape closed it: yes
+  Sessions, Enter with no row picked: still open yes; log dialog: sessions status [Pick a row first.]|
+  Sessions, Escape after that refusal: closed yes
+  Switch model : Enter closed it: yes; log dialog: switch model accepted row 0|dialog: switch model closed, answer 1|status: [ cpp | Ternary-Bonsai-2-27B-PQ2  perm: in-project ok, a model checks the rest  Ctrl-T thinking]|
+  Theme : Enter closed it: yes; log dialog: theme accepted dark|dialog: theme closed, answer 1|
+  Undo a file change : Enter closed it: yes; log dialog: undo closing|dialog: undo closed, answer 2|
+  Providers : Enter closed it: yes; log dialog: providers accepted, 1 provider(s), last edited 0|dialog: providers closed, answer 1|status: [ cpp | Ternary-Bonsai-2-27B-PQ2  perm: in-project ok, a model checks the rest  Ctrl-T thinking]|
+  atui.ini sha256 after: 8d07faad7986deef
+
+=== 6. the editor, and whether the dialog is frozen while it lives
+  with the modal dialog up and nothing else started: 1 grid rows answered in 2 s (a modal loop still runs the thread)
+      XTEST: keycode 26 with alt pressed and released (not observed here)
+  notepad alive: 1
+  while the editor lives: 0 grid rows answered in 3 s
+  after the kill: 1 grid rows answered in total (the ones queued while blocked arrive now, so a zero above is a wait and not a loss)
+  focus after it all: [Button] id=1467 TABSTOP <---- focused 0x00080080 "&Edit in editor..."
+  Cancel as a message after the kill: closed yes; log dialog: prompts widest text 281 px in 381 px of control 1462|dialog: prompts filled, 0 line(s), brief 1, editor [notepad.exe]|dialog: prompts editor started, lines 0 -> 0|grid asked: 80x25 shadow, 0 of it dirty|
+
+atui left: 0
+0; notepad left: 0
+0
+atui.ini restored from the copy taken before the run: cf6bdbcf02b59b9e
