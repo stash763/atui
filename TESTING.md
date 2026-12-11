@@ -8157,7 +8157,8 @@ claiming two hosts ran one file):
 and the two hosts' sequences are identical step for step in all six, Shift+Tab retracing the cycle
 backwards on both. `DLG_SESSIONS` is the one template in the file whose keyboard order is still
 unseen: `menucmd 1140` opens nothing on either host, because 1140..1155 are conversation rows and
-this test config holds no conversations for a row to open.
+this test config holds no conversations for a row to open. *(The first half of that sentence is a
+measurement; the `because` is invented, and 2026-12-11 corrects it and walks the dialog.)*
 
 **Radio groups, which is what the stop counts were really about.** The Theme dialog has five
 controls and three stops: the theme button that is on, OK and Cancel. The reason is on the windows
@@ -8213,6 +8214,222 @@ pushed them back over the one HTTP channel either host can reach, and the wine p
 rather than quoted from memory. Re-running it is what found the Shift+S bug. A pass that cannot be
 re-run is a claim, which is the lesson the last three sections each learned separately.
 
-What the kit's dialogs still owe: `DLG_SESSIONS`, which needs a store with a conversation in it to
-be reachable at all, and the dialogs' accelerator keys -- the underlined letters -- which have been
-drawn and never pressed.
+What the kit's dialogs still owe: `DLG_SESSIONS`, which this section could not reach, and the
+dialogs' accelerator keys -- the underlined letters -- which have been drawn and never pressed. The
+next section paid both, and the reason this one gives for the first ("this test config holds no
+conversations for a row to open") is not the reason: see the correction at the head of it.
+
+## 2026-12-11 -- DLG_SESSIONS, four ampersands, and a clause that invented a cause
+
+**Correcting the last section first.** It ends with `DLG_SESSIONS` as the one template whose
+keyboard order is unseen, and gives the reason: "`menucmd 1140` opens nothing on either host,
+because 1140..1155 are conversation rows and this test config holds no conversations for a row to
+open." Half of that is a measurement and half is invented. 1140 is `kSessRows` -- a conversation
+row -- and it does not open a window: what it does, on both hosts, is log `menu: session row 0` and
+leave the focus in the entry field. The dialog is `kCmdSessions`, 1108, "Manage..." (Alt+N), and it
+opens on the first command. The invented half is the interesting one: conversations are not in the
+config at all -- `src/tui/sessions.h` keeps the store in the run, and its own comment says the store
+never empties, because "an app with no conversation to type into is a dead end the user did not ask
+for" -- so there was no state the file could have been missing, and a sentence that blamed the test
+config could never have been true. Nothing was blocked, no claim before it is undone, and the wrong
+id opened nothing either way; but the *cause* was written from an empty result without asking the
+source, and it was the kind of cause that ends an investigation. Section 1 of the pass now sends
+both commands and records both answers, so the two cannot be confused again.
+
+**DLG_SESSIONS, walked.** The expectation was written from `dialogs.rc` before the window existed:
+ten controls, seven of them carrying a live stop -- list, title edit, New, Rename, Delete, Switch,
+Cancel. It read seven, both hosts, same order, and the walk agrees with its own map step for step:
+
+| step          | wine and the box, identical                               |
+|---------------|------------------------------------------------------------|
+| opens on      | the list, where the map says the first stop is              |
+| Tab 1..6      | title edit, `&New`, `&Rename`, `&Delete`, Switch, Cancel   |
+| Tab 7, Tab 8  | the list again, then the title edit -- the wrap, seen       |
+| Shift+Tab 1,2 | back to the list, then to Cancel: it runs backwards too     |
+| after New     | 10 controls, 7 stops: growing a row moves no stop           |
+
+`DLG_SESSIONS` is the only one of the seven templates that changes while it is being used, which is
+why the map is read a third time after a New rather than twice.
+
+**Four ampersands, and the parity they close.** `tools/os2/atuipm.rc` is the twin this front's
+templates are kept in step with, and in two dialogs PM was ahead of Windows: PM 904 spells
+`~Resend thinking in history` and PM 907 spells `~New`, `~Rename`, `~Delete`, while this front's
+`dialogs.rc` spelled all four without an `&`. The rest of the inventory was already level or this
+front was ahead: `~Classic` and `~Dark`, `~Edit in editor...` and `~Reload` are spelled the same on
+both hosts, Windows puts letters on `&Restore`, `&Discard` and `&Include the host brief` where PM
+leaves those three letterless, and Settings and Switch model have no letters anywhere. The three
+this front is ahead on stayed as they are: taking a letter away from a user who has one is not
+parity, it is just fewer letters. What went in was the four captions PM has and no others --
+Providers' New, Delete, Make active and Refresh stay letterless because PM leaves them letterless,
+and Alt+R there already belongs to the checkbox -- and the pass presses letters at every dialog to
+find out what an ampersand buys:
+
+| dialog     | what a letter does, both hosts                                             |
+|------------|----------------------------------------------------------------------------|
+| Sessions   | `N` starts a conversation; `R` and `D` refuse: `Pick a row first.`          |
+| Providers  | `R` toggles the checkbox; the letterless verbs do nothing                  |
+| Theme      | `C` and `D` pick the radios, `CHECKED` travelling with them                |
+| Undo       | `R` restores, `D` discards -- both answer "with no row chosen"             |
+| Prompts    | `I` toggles the brief, `R` reloads; `E` starts a process, so it goes last  |
+| Settings   | nothing, in any of the twelve                                              |
+| Switch     | nothing, in any of the twelve                                              |
+
+The one verb worth spelling out is Sessions' `N`, because it is the only letter in the kit that
+changes the application rather than a dialog: the store grows, the dialog's header moves to
+`Current: 2` and its list gains `1141 CHECKED "2. Session 2"`, the File menu rebuilds itself around
+the new conversation (`shown 2 of 2, active 1` for the first one, `shown 3 of 3, active 2` for the
+second), and the status line says `New session, and you are in it.`. `R` and `D` in that same dialog
+are the refusal paths, and both hosts take them the same way.
+
+Letters were chosen to be unfair. Twelve of them, `c d e i m n o q r s t y`: six name a control in
+at least one of the seven dialogs (`c` for `&Classic`, `d` for `&Dark`/`&Discard`/`&Delete`, `e` for
+`&Edit`, `i` for `&Include`, `n` for `&New`, `r` for `&Reload`/`&Restore`/`&Resend`) and six name
+nothing anywhere (`m o q s t y`). A letter that no control in the open dialog claims has to produce
+nothing, and it does, in all seven dialogs on both hosts: 84 letter lines in the record, 83 of them
+pressed -- Prompts' Alt+E was deliberately left for the editor section, because it starts a process
+-- and the only ones that did anything are the letters the dialog being pressed declares.
+
+**One place where wine is not Windows.** The verbs agree exactly, and the caret does not. Press
+Alt+D in Undo and both hosts log `dialog: undo discard with no row chosen` -- but wine then reports
+the focus on `&Discard`, and the box reports it still on the list it was on. Same in Prompts (wine
+moves to `&Reload`, the box leaves the checkbox) and in Sessions (wine moves to the named button,
+the box leaves the list). Where both hosts move the focus is the selection controls: Alt+R on
+Providers' checkbox leaves it focused and toggled on both, and Alt+C and Alt+D on the Theme radios
+move focus and move `CHECKED` on both. So on Windows a mnemonic that fires a push button runs the
+verb and leaves the keyboard where it was, and wine's dialog manager moves it; the mechanism was not
+looked into, and what matters here is the rule it forces on a pass: judging a button's mnemonic by
+the focused control is host-dependent, and judging it by the log line is not. It is the same trap as
+the checkbox one row down, arriving from the opposite direction -- a witness that watches the wrong
+thing is not wrong in only one way.
+
+**The checkbox is the control that makes liars of witnesses.** On the first run of this pass Alt+I in
+Prompts looked dead: the focused control was unchanged, the window was unchanged, and the front logs
+nothing when a checkbox flips. The state of the box itself -- `BM_GETCHECK`, which is the `CHECKED`
+word in a `focus` line -- says otherwise, and says it in both directions, for both checkboxes:
+Prompts' opens `CHECKED`, is unchecked after Alt+I, `CHECKED` after Alt+I again, and unchecked after
+a click; Providers' new one opens unchecked, is `CHECKED` after Alt+R, unchecked after Alt+R again,
+and `CHECKED` after a click. Eight reads, four toggles, no ambiguity, on both hosts. This is the same
+trap the last section recorded for radio groups -- a keyboard claim is about the style words and
+state on the window, not about which window has the focus -- and it is easy to fall into twice,
+because a checkbox moves nothing that a passive observer is watching.
+
+**An ampersand is a claim about ink, so ink is what settled it.** `WM_GETTEXT` hands back `"&New"`
+with the ampersand intact, because that is what a template text is, and `WM_GETSTYLE` has nothing to
+say about it either: no call an outside reader can make separates a working mnemonic from a caption
+that happens to contain one of the five characters. So both dialogs were photographed on the box --
+the rectangle from `entrydrive wins`, the pixels from `CopyFromScreen` -- and `tools/pngdiff.py` grew
+two verbs for the question. `underlines` scans a whole frame for short runs of dark pixels whose own
+span is blank on the row above -- the shape an underline has: ink belonging to nothing, hanging below
+a label with a row of leading between -- and prints their widths and nothing else decided, the floor
+being an argument rather than a fact. At 8 px, which is where the glyph gaps stop: the Sessions frame
+returns
+exactly three candidates, all on row 329 -- 9 px at x=44, x=131 and x=237, under the N of `&New`, the
+R of `&Rename` and the D of `&Delete` -- and nothing at all under Switch or Cancel, whose labels end
+one and two rows higher with no ink between them and the button border. In the Providers frame it
+returns two: 9 px at x=36 on row 280, under the R of the new checkbox, and one 10 px candidate at
+x=22 which is the top edge of the check box's own square, visible in the dump as a 10 px line with a
+single dark column running down from it for nine rows. New, Delete, Make active and Refresh, the four
+verbs left letterless on purpose, carry nothing. Dropping the width filter to 6 px adds only 6 and
+7 px candidates, which on inspection are the inside of a `t` and the stem of a `j` -- glyph gaps, not
+underlines -- which is why the verb prints widths and leaves the judgement visible rather than
+reporting a verdict.
+
+**Enter, Escape, and a file the pass had to put back.** Enter is the default button and the default
+button is allowed to save, so the config is hashed across this section. Enter closes Switch model,
+Theme, Undo and Providers on both hosts, each with its own accept line in the log -- and Providers'
+accept rewrites the config: `CF6BDBCF02B59B9E` going in, `8D07FAAD7986DEEF` coming out, the same two
+hashes on both hosts because the two hosts were given byte-identical configs. The pass keeps a copy
+from before the run, restores it, and prints the hash it restored, because a dialog that saves is a
+dialog whose measurements are not free. Escape closes what is open, with one refusal worth naming:
+Sessions with no row picked answers Enter with `dialog: sessions status [Pick a row first.]` and
+stays open, which is the dialog doing what its own comment says -- Switch with no row is not a wish,
+and a dialog that guessed which conversation you meant would be a worse one. Escape after the twelve
+letters closed every one of the seven dialogs on the first press, on both hosts, which retires a
+suspicion this pass raised on the way: an earlier draft recorded "Escape stopped closing the dialog",
+and what had actually happened is in the paragraph after next.
+
+**The editor, timed rather than asserted.** Prompts' `&Edit in editor...` calls
+`openPromptsEditor()`, which is a `system()` on every front, and the source has said for weeks that
+this freezes the dialog for the editor's lifetime. It is now measured, and the instrument is the
+shadow dump: `entrydrive grid` posts a message to the frame and the frame answers by writing rows
+into its own log, so rows appearing means the application's thread ran, and rows not appearing means
+it did not. Three readings, both hosts, same numbers. With the modal dialog up and nothing else
+started: one dump answered inside two seconds -- a modal loop is not a blocked thread, which is worth
+knowing because it is the control for the next line. With notepad alive: nothing written in three
+seconds. After the editor was killed: the queued dump arrived, so the zero above was a wait and not a
+loss of the message. A keystroke cannot make this measurement, and had been used for one: a key sent
+at a blocked thread sits in the queue and is processed when the thread returns, so the focus *does*
+move eventually, and an earlier draft read that as evidence the dialog had never frozen. It is the
+same shape of mistake as hashing nothing and reporting the hash: an instrument answering a different
+question than the one asked, in a voice that sounds the same.
+
+One difference between the hosts came out of the recovery, and it is the kind that would have been
+invisible to a pass that only asked "did it close?". After the editor is killed the box reports no
+focused control at all in its own dialog -- the reader's focus line names the frame window, marked
+DISABLED -- while wine reports the dialog's `&Edit in editor...` button still holding the focus. What
+both agree on is that a keystroke cannot be trusted there, because a killed process leaves the
+foreground in a place nobody owns; the pass closes the dialog with a posted `BM_CLICK` on Cancel and
+records that it closed, which works on both. Why Windows leaves a disabled frame holding the focus
+after its child's process dies was not looked into.
+
+**What the harness got wrong, three times, in ways that looked like the front.** First: a draft left a
+Sessions dialog open at the end of one section, the next section's `menucmd` opened a second one
+under it, the keys went to the top one and the Escape closed it, and the record read "Escape closed
+it: no" with a perfectly healthy dialog still on screen underneath. Opening now checks the window was
+*not* there before it checks that it is, and says which of the two failed. Second: while notepad was
+up, the draft asked the reader to list the desktop, and `entrydrive` sat blocked -- 268 seconds had
+gone by on the box's copy before the editor was killed to let it finish, and 485 on wine's before it
+was killed -- because listing the desktop means sending to the windows
+being listed, and a target inside `system()` is not going to answer. It came back with the right
+answer when the editor died, which is the same fact as the missing grid rows in the shape of a hung
+harness. Between the editor starting and it dying, the only witness this pass allows is the log file,
+because reading a file needs no reply from anybody. Third, and the one that would have survived to
+print: the box's step that finds the New button to click looked for a caption spelled `"New"`, and by
+then the caption was `"&New"`, so it matched nothing, clicked control `#`, and the line underneath it
+still printed a stop count that looked entirely measured. (Wine's driver had the pattern right and
+missed nothing, which is the only reason this was a nine-line diff rather than a story about a dialog
+that does not change.) The pattern is `"&?New"` on both now, and a step that finds nothing says
+`INSTRUMENT:` instead of going quiet.
+
+The two hosts were each run twice with the committed drivers, which is what caught the third one: the
+box's two records, 200 lines each, differ in nine. Two of the nine are the New that the second run
+actually performed -- a blank click line becoming `New, id 1495` with the store's answer after it --
+one is the count that follows from a store that grew (`shown 2 of 2, active 1` becoming `shown 3 of 3,
+active 2`), one is a control id, one is the conversation the shadow was in, and four are where the
+dialog happened to be on the screen when the photograph was taken (`at 112,155` becoming
+`at 34,77`). Wine's two records are identical with handles masked, 0 differing lines in 192. And the
+underlines come out of both box runs at the same place: row 329, 9 px, x=44, x=131 and x=237, and
+row 280 x=36 in Providers, from frames captured 25 minutes apart with the dialog in a different corner
+of the screen. A pass whose second run differs nowhere is not necessarily right, but it is the only
+kind worth citing, and this front has already had a day's records cleared out of a scratch directory
+once.
+
+**The instruments, and where a rectangle comes from.** `tools/win/dlgpass_box.ps1` and
+`tools/win/dlgpass_wine.sh` are the seven sections above, in the same order, one file per host;
+`tools/win/realinput.ps1` and `tools/win/xtestprobe.c` are the box's hand and wine's, each printing
+what it sent and never what it achieved, because a silent injector and a refused keystroke are the
+same silence in a log of answers; `tools/pngdiff.py` carries `bars` and `underlines` for the pixel
+questions. They are committed with this section rather than left in the scratch directory that ate
+the last day's tooling.
+
+One measurement in the header of `realinput.ps1` is worth repeating here because it changed a rule
+rather than adding a caveat. On the box, `FindWindowW` answers 0 for this front's windows -- by title
+`atui`, `atui - Sessions`, `atui - Providers`, and by class `atui` and `#32770` -- while
+`entrydrive`, a second process started from the same shell in the same second, lists those same
+windows with their class, title and rectangle, and `GetForegroundWindow` returns the very handle
+`FindWindow` could not find. Nothing in the log distinguishes that from a front whose windows have
+vanished. The mechanism is unidentified and is recorded as unidentified; what changed is that nothing
+in a pass is allowed to ask user32 for a window it could ask the reader about, and every rectangle
+these photographs and clicks were aimed by came out of `entrydrive wins`.
+
+What this front still owes: the mouse across the dialogs, which the pointer pass proved possible and
+the dialogs have not all had; the era targets, still a question about what a BC5 image can import
+from a system DLL; and the Windows console front, with its own list.
+
+Gates: the three Linux configurations build and pass ctest, one test each; the era sweep is 246 of 246
+compile clean under Borland 5.02; gate98 reports its standing 139 diagnostics in 12 files. The image
+the box ran is the one built from the tvision commit this section's template change went into --
+sha256 `1B16F092...`, against `B7CB3240...` before it -- hash-checked on arrival. Both hosts were left
+with no `atui`, `entrydrive` or `notepad` process and with the config back at `CF6BDBCF02B59B9E`, and
+the two records this section quotes are in the tree beside the drivers that wrote them:
+`tools/win/records/box-dlgpass.txt` and `tools/win/records/wine-dlgpass.txt`.

@@ -1627,8 +1627,8 @@ a thumb follows a fourteen-step drag with fourteen `SB_THUMBTRACK` and a closing
 in this driver; and every item of the menu opens by click exactly what it opens by chord, the quit
 at the bottom included. The numbers, and the three instrument bugs that came within one line of
 recording the opposite, are in `TESTING.md` under that date. What remains of this list is different
-in kind, and the tab walk paid it the same day: every template reachable in the test config walks by
-real Tab keys in the order its live `WS_TABSTOP` words declare, identically on the box and under
+in kind, and the tab walk paid it the same day and the next: all seven templates in `dialogs.rc` walk
+by real Tab keys in the order their live `WS_TABSTOP` words declare, identically on the box and under
 wine, with Shift+Tab retracing and radio groups proving that a group is one stop and it is the
 button that is on. Read `TESTING.md` for the detail that matters to anyone editing `dialogs.rc`: the
 script's declared stops are not the stops the front has -- a stop turns up on every control that takes
@@ -1641,9 +1641,24 @@ era compilers produce the objects, `winuser.h` supplies the names, and the 98/NT
 this front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the
 value a wheel driver delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the older Windows targets; then `DLG_SESSIONS`, whose keyboard order is the one
-dialog measurement still unseen and which needs a store with a conversation in it before a menu row
-exists to open it, and with it the dialogs' accelerator keys, drawn many times and never pressed.
+In order from here: the older Windows targets; then the mouse across the dialogs, which the pointer
+pass proved possible and which every dialog has not yet had. The two items that were here before
+them are paid: `DLG_SESSIONS` has been walked on both hosts, and the dialogs' accelerator keys have
+been pressed as well as drawn. What that bought, in the shape of a rule for the next person to edit
+`dialogs.rc`: every letter this front's templates carry is one PM's `atuipm.rc` carries too, and the
+four that were missing are exactly the four PM already had -- Providers' checkbox and Sessions' three
+verbs. Providers' New, Delete, Make active and Refresh stay letterless because PM leaves them
+letterless; a mnemonic invented on one host and not the other is the divergence the two files exist
+to prevent. Three letters this front has and PM does not (`&Restore`, `&Discard`, `&Include`) were
+left alone: taking a letter away is not parity. Pressing the letters also separated the two hosts in
+one place worth knowing before anyone builds a test on it: wine's dialog manager moves the keyboard
+focus to a push button its mnemonic activates, and Windows 10 runs the verb and leaves the focus where
+it was. Selection controls -- the checkbox, the radio group -- move on both. Nothing about what the
+front does differs; what differs is where the caret is afterwards, which is enough to make the focused
+control an unreliable witness for a button and perfectly good for a checkbox. Numbers, and the
+correction of a clause that blamed the test config for a dialog that was never unreachable, in
+`TESTING.md` under 2026-12-11.
+
 The Windows console gaps (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc`
 with `Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` there too -- the
 windowed image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from
