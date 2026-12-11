@@ -66,6 +66,11 @@
      entrydrive menubar [x] [h]         WM_NCLBUTTONDOWN with HTMENU, x px from
                                         the client's left edge and h/2 above its
                                         top: a menu-bar click with no pointer
+     entrydrive focus [word]           who holds the keyboard: the foreground
+                                        window's focus by thread, or the named
+                                        window's, plus every child with its class,
+                                        id, label, and TABSTOP/GROUP/DISABLED --
+                                        the map a real Tab walk is measured on
      entrydrive wins                    every top-level window with its class:
                                         the answer to what two verbs guessed at
      entrydrive grid                    ask the driver to write the grid it is
@@ -111,6 +116,26 @@ static unsigned long hash82( const char *p )
     for( ; *p != '\0'; ++p )
         h = ( h ^ (unsigned char) *p ) * 16777619UL;
     return h;
+}
+
+static void printEscaped( const char *what, const char *p )
+{
+    printf( "%s: \"", what );
+    for( ; *p != '\0'; ++p )
+        {
+        unsigned char c = (unsigned char) *p;
+        if( c == '\t' )
+            fputs( "\\t", stdout );
+        else if( c == '\r' )
+            fputs( "\\r", stdout );
+        else if( c == '\n' )
+            fputs( "\\n", stdout );
+        else if( c < 0x20 || c >= 0x7F )
+            printf( "\\x%02X", c );
+        else
+            putchar( c );
+        }
+    fputs( "\"\n", stdout );
 }
 
 static void printRect( const char *what, HWND h )
@@ -199,20 +224,42 @@ static void geom( void )
          * that the id it chose is the one that landed. */
         printf( "entry id: %ld (driver's %d)\n",
                 (long) GetWindowLong( entry, GWL_ID ), kEntryCtl );
-        /* GetWindowTextW cross-process is the system marshalling WM_GETTEXT; the
-         * driver's own reads use the same call, so this is the same text. */
+        /* The text itself, by both ways an outside process can ask for it, each
+         * printed with its own return value.  This is the fix for a line that
+         * reported an empty field for a fortnight: GetWindowTextW answered zero
+         * characters on wine and on the box while WM_GETTEXTLENGTH, one line above
+         * it in this same print, counted one, two, three characters as fast as real
+         * keys typed them, and the FNV-1a below printed 811c9dc5 -- its offset
+         * basis, which is what it prints for an empty string.  So the record held
+         * a number that looked like a measurement of the text and was a measurement
+         * of the call.  SendMessageA with WM_GETTEXT is the very message the first
+         * reader sends internally, and it is the one that reaches this edit; both
+         * numbers stay in the print, because a reader of a log has to be able to
+         * see which line it is trusting and whether the other has started working.
+         *
+         * The band, a static, has always read fine through GetWindowTextW: its text
+         * is the window text.  An edit's is not, and that is the difference this
+         * line was built without. */
         wide[ 0 ] = 0;
-        if( GetWindowTextW( entry, wide, (int) (sizeof wide / sizeof wide[ 0 ]) - 1 ) < 0 )
-            fail( "GetWindowTextW" );
-        /* Into the narrow page the front uses, for a hash that means the same on
-         * both hosts: WideCharToMultiByte with the OEM page, which is what
-         * winuiWideToText is documented to use. */
-        len = WideCharToMultiByte( CP_OEMCP, 0, wide, -1, narrow,
-                                   (int) sizeof narrow - 1, 0, 0 );
-        if( len < 0 )
-            fail( "WideCharToMultiByte" );
-        narrow[ len < 0 ? 0 : len ] = 0;
-        printf( "entry bytes: %d hash %08lx\n", len, hash82( narrow ) );
+        n = (int) GetWindowTextW( entry, wide, (int) (sizeof wide / sizeof wide[ 0 ]) - 1 );
+        printf( "entry GetWindowTextW: %d wide char(s), error %lu\n", n,
+                (unsigned long) GetLastError() );
+        narrow[ 0 ] = 0;
+        len = (int) SendMessageA( entry, WM_GETTEXT,
+                                  (WPARAM) (sizeof narrow - 1), (LPARAM) narrow );
+        printf( "entry WM_GETTEXT(A): %d byte(s), error %lu\n", len,
+                (unsigned long) GetLastError() );
+        if( len <= 0 && n > 0 )
+            {
+            /* Only if the narrow ask failed: into the page the front uses, on the
+             * code page winuiWideToText is documented to use, so a hash means the
+             * same thing on both hosts. */
+            WideCharToMultiByte( CP_OEMCP, 0, wide, -1, narrow,
+                                 (int) sizeof narrow - 1, 0, 0 );
+            }
+        printEscaped( "entry text", narrow );
+        printf( "entry bytes: %d hash %08lx\n", (int) strlen( narrow ),
+                hash82( narrow ) );
         }
     if( band != 0 )
         {
@@ -318,6 +365,95 @@ static void dumpMenu( HMENU m, int depth )
         }
 }
 
+/* Which control actually holds the keyboard, read from outside the process.
+ *
+ * The dialog pass recorded this as the thing it could not have: the only call that
+ * reports another thread's focus is GetGUIThreadInfo, and BC5's windows.h has
+ * never heard of it.  That is true of the *declaration*.  The entry point is in
+ * user32 on every system this front runs on, and a harness is not the front --
+ * atui.exe must not import a name an era box may lack, while a tool that runs
+ * where the tester runs can ask for the name at run time and say out loud when the
+ * answer is no.  Hence LoadLibrary and GetProcAddress rather than a prototype and
+ * a link: an image that will not load is silent, and one that prints that this
+ * user32 has no such call is a measurement of the absence.
+ *
+ * The struct is the public one, spelled here because no header this SDK has seen
+ * contains it: cbSize, a flags word, then the six windows in the order winuser.h
+ * gives them and the caret rectangle last.  A wrong layout is not a compile error,
+ * so the size goes in the field the call checks and a rejected call is printed as
+ * a failed call rather than read as an empty answer.  That guard earned its keep
+ * the first time this ran: the flags word was missing, cbSize said 44 where the
+ * system wanted 48, and the pass got error 87 on a window that plainly had a focus
+ * -- which reads as a broken instrument, the true report, instead of the
+ * "nothing has the focus" a silent zero would have become. */
+typedef struct ATUI_GUIINFO {
+    DWORD cbSize;
+    DWORD flags;
+    HWND hwndActive;
+    HWND hwndFocus;
+    HWND hwndCapture;
+    HWND hwndMenuOwner;
+    HWND hwndMoveSize;
+    HWND hwndCaret;
+    RECT rcCaret;
+} ATUI_GUIINFO;
+
+typedef BOOL (WINAPI *GuiThreadInfoProc)( DWORD idThread, ATUI_GUIINFO *info );
+
+static HWND gKids[ 64 ];
+static int gKidCount = 0;
+static HWND gFocused = 0;
+
+static BOOL CALLBACK collectKid( HWND c, LPARAM l )
+{
+    if( gKidCount < (int) (sizeof gKids / sizeof gKids[ 0 ]) )
+        gKids[ gKidCount++ ] = c;
+    return TRUE;
+}
+
+/* The two style words that decide whether the Tab key can stop on a control at
+ * all, spelled out next to its class, id and label: a walk that lands somewhere
+ * unexpected is only evidence once the reader can see whether the control was ever
+ * a stop, and a disabled control is a stop the dialog manager skips.
+ *
+ * CHECKED is here for the same reason and measured the same way, because a radio
+ * group turns out to be one tab stop rather than two, and which of its buttons is
+ * the stop is which of them is checked: without the check state in the map, the
+ * Theme dialog looks like it lost a stop.  BM_GETCHECK is asked with
+ * SendMessageTimeout so a target that is busy thinking cannot take this reader
+ * down with it, and the constants are spelled as numbers with their names in
+ * comments: BC5 has BST_CHECKED but this file has decided not to depend on which
+ * names a 1997 SDK happens to have. */
+static void printControl( const char *mark, HWND c )
+{
+    char cls[ 60 ], text[ 60 ];
+    LONG st;
+    DWORD got = 0;   /* LPDWORD, not DWORD_PTR: BC5's SendMessageTimeout predates them */
+    const char *check = "";
+
+    if( c == 0 )
+        {
+        printf( "focus: %s(none)\n", mark );
+        return;
+        }
+    GetClassNameA( c, cls, (int) sizeof cls - 1 );
+    cls[ sizeof cls - 1 ] = 0;
+    GetWindowTextA( c, text, (int) sizeof text - 1 );
+    text[ sizeof text - 1 ] = 0;
+    st = GetWindowLong( c, GWL_STYLE );
+    if( SendMessageTimeoutA( c, BM_GETCHECK, 0, 0, SMTO_ABORTIFHUNG, 200, &got )
+        && got == 1 /* BST_CHECKED */ )
+        check = " CHECKED";
+    printf( "focus: %s[%s] id=%ld%s%s%s%s%s 0x%08lX \"%s\"\n", mark, cls,
+            (long) GetDlgCtrlID( c ),
+            ( st & WS_TABSTOP ) ? " TABSTOP" : "        ",
+            ( st & WS_GROUP ) ? " GROUP" : "",
+            ( st & WS_DISABLED ) ? " DISABLED" : "",
+            check,
+            c == gFocused ? " <---- focused" : "",
+            (unsigned long) c, text );
+}
+
 int main( int argc, char **argv )
 {
     const char *cmd;
@@ -326,7 +462,7 @@ int main( int argc, char **argv )
 
     if( argc < 2 )
         {
-        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany|menu|menucmd|menupop|menuend|menubar|dlgclick|grid|wins\n" );
+        printf( "usage: entrydrive geom|set|paste|type|enter|page|alt|click|framesize|wheel|wheelentry|framechar|close|bar|bardrag|vsb|vsbmany|menu|menucmd|menupop|menuend|menubar|dlgclick|focus|grid|wins\n" );
         return 2;
         }
     cmd = argv[ 1 ];
@@ -350,7 +486,8 @@ int main( int argc, char **argv )
         && strcmp( cmd, "menupop" ) != 0 && strcmp( cmd, "menuend" ) != 0
         && strcmp( cmd, "menubar" ) != 0 && strcmp( cmd, "wins" ) != 0
         && strcmp( cmd, "grid" ) != 0
-        && strcmp( cmd, "dlgclick" ) != 0 )
+        && strcmp( cmd, "dlgclick" ) != 0
+        && strcmp( cmd, "focus" ) != 0 )
         {
         printf( "entrydrive: the frame has no entry field\n" );
         return 2;
@@ -979,6 +1116,103 @@ int main( int argc, char **argv )
         PostMessageA( btn, BM_CLICK, 0, 0 );
         printf( "dlgclick: BM_CLICK posted to [%s] in [%s]\n", label, argv[ 2 ] );
         }
+    else if( strcmp( cmd, "focus" ) == 0 )
+        {
+        /* Who holds the keyboard, and where the Tab key is allowed to stop.
+         *
+         * The template's order has been read out of the resource script and out of
+         * a posted WM_KEYDOWN; what neither shows is that a real Tab key reaches
+         * the control the template names, in the order it names them, on the host
+         * the user is in front of.  That needs the focus, which lives in the other
+         * process's thread, and it needs the answer without a guess in it: so this
+         * prints the foreground window's own focus, then every child of the window
+         * in the order EnumChildWindows reports -- which is the child z-order, NOT
+         * a promise about the template, which is exactly why the walk below is the
+         * measurement and this list is only its map.
+         *
+         * With an argument, the window is the first top-level whose title contains
+         * it, which is how a pass names a dialog; without one it is the foreground
+         * window, which is itself a fact worth printing before a Tab walk. */
+        HWND w = GetForegroundWindow();
+        char title[ 200 ];
+        DWORD pid = 0, tid;
+        GuiThreadInfoProc gtii = 0;
+        ATUI_GUIINFO gi;
+        HMODULE u32;
+        int i;
+
+        if( argc > 2 )
+            {
+            HWND prev = 0;
+            w = 0;
+            while( (prev = FindWindowExA( 0, prev, 0, 0 )) != 0 )
+                {
+                char t[ 200 ];
+                t[ 0 ] = 0;
+                GetWindowTextA( prev, t, (int) sizeof t - 1 );
+                if( strstr( t, argv[ 2 ] ) != 0 )
+                    {
+                    w = prev;
+                    break;
+                    }
+                }
+            if( w == 0 )
+                {
+                printf( "focus: no top-level window with [%s] in its title\n", argv[ 2 ] );
+                listTopWindows();
+                return 3;
+                }
+            }
+        if( w == 0 )
+            {
+            printf( "focus: there is no foreground window\n" );
+            return 3;
+            }
+        title[ 0 ] = 0;
+        GetWindowTextA( w, title, (int) sizeof title - 1 );
+        tid = GetWindowThreadProcessId( w, &pid );
+        printf( "focus: window 0x%08lX \"%s\" thread %lu pid %lu visible=%d enabled=%d foreground=%d\n",
+                (unsigned long) w, title, (unsigned long) tid, (unsigned long) pid,
+                IsWindowVisible( w ), IsWindowEnabled( w ), w == GetForegroundWindow() );
+
+        u32 = LoadLibraryA( "user32" );
+        gtii = u32 != 0 ? (GuiThreadInfoProc) GetProcAddress( u32, "GetGUIThreadInfo" ) : 0;
+        if( gtii == 0 )
+            {
+            /* Said out loud, because the alternative is an empty focus line that a
+             * reader files as "nothing has the focus". */
+            printf( "focus: this user32 has no GetGUIThreadInfo: nothing here can say who holds the keyboard\n" );
+            return 3;
+            }
+        memset( &gi, 0, sizeof gi );
+        gi.cbSize = sizeof gi;
+        if( !gtii( tid, &gi ) )
+            {
+            printf( "focus: GetGUIThreadInfo(%lu) failed, error %lu\n",
+                    (unsigned long) tid, (unsigned long) GetLastError() );
+            return 3;
+            }
+        gFocused = gi.hwndFocus;
+        printControl( "thread focus ", gi.hwndFocus );
+        printControl( "active window ", gi.hwndActive );
+        printControl( "capture       ", gi.hwndCapture );
+
+        gKidCount = 0;
+        /* The cast is BC5's, not the API's: this SDK's winuser.h declares the
+         * callback as taking (HWND, LPARAM) while the enum it names in the
+         * parameter is the old unspecified-args form, and the C++ compiler
+         * believes the parameter.  The function called at run time is the two
+         * arguments the system actually passes. */
+        EnumChildWindows( w, (WNDENUMPROC) collectKid, 0 );
+        printf( "focus: %d child(ren) of \"%s\", in EnumChildWindows order (the child z-order, not a promise)\n",
+                gKidCount, title );
+        for( i = 0; i < gKidCount; ++i )
+            {
+            char mark[ 8 ];
+            sprintf( mark, "  %2d", i + 1 );
+            printControl( mark, gKids[ i ] );
+            }
+        }
     else if( strcmp( cmd, "wins" ) == 0 )
         {
         /* What is on the desktop, by class as well as title: the answer to the
@@ -1121,7 +1355,8 @@ int main( int argc, char **argv )
 
     if( strcmp( cmd, "geom" ) != 0 && strcmp( cmd, "close" ) != 0
         && strcmp( cmd, "menu" ) != 0 && strcmp( cmd, "menupop" ) != 0
-        && strcmp( cmd, "menuend" ) != 0 && strcmp( cmd, "grid" ) != 0 )
+        && strcmp( cmd, "menuend" ) != 0 && strcmp( cmd, "grid" ) != 0
+        && strcmp( cmd, "focus" ) != 0 )
         {
         /* Let the target take what was posted before reading it back: the actions
          * post rather than send because a keyboard posts, and a geometry read one
