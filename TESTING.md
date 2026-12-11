@@ -8102,6 +8102,117 @@ moved before it measures the bar, and stops rather than clicking a disabled cont
 it asked for says so, because the failure to find a verb and a refusal by a platform are the same
 silence until someone makes them different.
 
-What is left owed on this front is smaller and differently shaped than what was here: a real Tab walk
-through the dialog templates, which is now possible and has not been done; the era targets, which are
-a question about DLL contents; and the Windows console front, which has its own list.
+What is left owed on this front is smaller and differently shaped than what was here: a real Tab
+walk through the dialog templates, which the next section did; the era targets, which are a question
+about DLL contents; and the Windows console front, which has its own list.
+
+## 2026-12-10 -- the dialog keyboard, walked with real Tab keys on both hosts
+
+The list the previous section left had one item this front could pay by hand: walk the kit's dialog
+templates with real Tab keys and see whether the control a template names is the control a finger
+arrives at. It needed one instrument and found four bugs, and all four were in instruments: the
+front's keyboard behaviour turned out to be the same on both hosts and correct on both, so every
+fault this section describes is a thing that was about to be written down wrongly.
+
+**Reading who holds the keyboard.** `entrydrive focus` prints the foreground window's focus by
+thread, or a named window's, and then every child with its class, id, label and live style words.
+The only call that reports another thread's focus is `GetGUIThreadInfo`, and BC5's windows.h has
+never heard of it, so the tool loads the name from user32 at run time rather than importing it: a
+harness is not the front, which must not ask an era box for a name it may not have, while a tool can
+ask and say so out loud when the answer is no. The struct is hand-spelled, because no header here
+contains it, and the first run answered `GetGUIThreadInfo(36) failed, error 87` about a window that
+plainly had a focus -- the flags word between cbSize and the six HWNDs was missing, so cbSize said
+44 where the system wanted 48. A wrong layout is not a compile error, and the guard (print the
+failure, never an empty line) is what turned that into a report instead of a false zero. `CHECKED`
+came later, by `BM_GETCHECK` through `SendMessageTimeout` so a front that is busy thinking cannot
+take the reader down, and it turned out to be load-bearing rather than decorative.
+
+**Declared stops are not the front's stops.** The script spells `WS_TABSTOP` nine times in the whole
+file: once in each template and three times in Providers. The dialogs the front creates stop three,
+three, nine, four, five and fourteen times. A stop turns up on every control that takes the keyboard
+-- each `PUSHBUTTON` and `EDITTEXT` in Providers is one nobody asked for -- and on no static text,
+asked or not. In a radio group the declared stop is only the group's opening position: the front
+calls `CheckRadioButton`, which moves the stop to the selected button, so `DLG_THEME` declares its
+stop on `&Classic` and the live dialog's stop is on `&Dark`, and `DLG_SETTINGS` declares `ask_all`
+and stops on the agent line, which is what the setting is set to. So the expectation for a keyboard
+claim is the live style words read off the windows, and the script is a document about what somebody
+meant.
+
+**The walk.** Per template: read the map, count the controls that actually carry `WS_TABSTOP`, press
+that many real Tabs plus one so the wrap is seen, then two real Shift+Tabs, then Escape. Every step
+prints its focus read, and a read that comes back empty writes INSTRUMENT into the record instead of
+nothing. wine and the box, same source and same flags (`BCC_NET=1`, linked twice -- identical in
+size and in behaviour, and not in bytes, since the PE timestamp differs; worth saying rather than
+claiming two hosts ran one file):
+
+| template           | stops | Tabs pressed | each against its own live map |
+|--------------------|-------|--------------|-------------------------------|
+| Switch model       | 3     | 4            | agrees                        |
+| Theme              | 3     | 4            | agrees                        |
+| Settings           | 9     | 10           | agrees                        |
+| Undo a file change | 4     | 5            | agrees                        |
+| Prompts            | 5     | 6            | agrees                        |
+| Providers          | 14    | 15           | agrees                        |
+
+and the two hosts' sequences are identical step for step in all six, Shift+Tab retracing the cycle
+backwards on both. `DLG_SESSIONS` is the one template in the file whose keyboard order is still
+unseen: `menucmd 1140` opens nothing on either host, because 1140..1155 are conversation rows and
+this test config holds no conversations for a row to open.
+
+**Radio groups, which is what the stop counts were really about.** The Theme dialog has five
+controls and three stops: the theme button that is on, OK and Cancel. The reason is on the windows
+rather than in the script, and the box's pass read the whole child map again after every arrow,
+which is what shows the `WS_TABSTOP` bit itself travelling instead of only the focus. On open:
+`1423 TABSTOP CHECKED` for Dark, `1422 GROUP` with no stop for Classic. After one real Down:
+`1422 TABSTOP GROUP CHECKED`, and Dark with neither bit. A second Down wraps back to Dark, an Up
+returns to Classic, and wine read those same four focus states in the same order. Settings agrees:
+23 controls, nine stops, and of the three permission radios only the checked one -- today the agent
+line -- carries a stop. A radio group is one stop, and it is the button that is on.
+
+**The frame has no dialog manager, and a real Tab is what that means.** Typing a, Tab, b into the
+field leaves the reader reporting `entry text: "a\tb"` -- the Tab became a character and the focus
+stayed `[Edit] id=1401` -- on both hosts, with the same three text hashes on both. The keyboard
+route from the field to the scroll bar is this driver's choice and not something the platform
+offers, which the port doc has been saying as a design decision; now it is a measurement too.
+
+**A line that had been reporting nothing for weeks.** That same readout used to print `entry bytes:
+1 hash 811c9dc5` next to a character count that was moving, and 811c9dc5 is FNV-1a's offset basis:
+the hash of the empty string. `GetWindowTextW` returns zero characters for an edit in another
+process -- with error 0, so nothing appeared to fail -- while `WM_GETTEXTLENGTH`, one line above it
+in the same print, counted one, two, three characters as fast as real keys typed them. The same call
+reads the band's static perfectly, because a static's text is the window text and an edit's is not,
+and that distinction is what the line was written without. `SendMessageA(WM_GETTEXT)` into a narrow
+buffer this process owns reaches it; the tool now prints both calls' return values and the text with
+control characters escaped, so a reader can see which line it is trusting. `entry chars` had been
+the honest number all along, so nothing measured before this is undone -- but a measurement that
+prints the hash of nothing should have looked suspicious on the day it was first written.
+
+**The screen, as a witness that is not an API agreeing with itself.** Three photographs of the
+Providers button column, one at each of three consecutive stops, taken from a second process while
+the thread focus said New, then Delete, then Make active. The difference between consecutive
+pictures is the same 105x53 block, shifted down by exactly one 29 px button pitch each time, and the
+dark-pixel count in the four rows just inside each button's top and bottom edges -- where Windows
+draws the dotted focus rectangle, and where nothing else of a button lives, the border and the label
+both being outside those bands -- reads 255, 231 and 235 for the button the photograph is of, against
+16 to 40 for the two it is not. The button geometry came from the pictures' own dark-row profile,
+not from a guess beside them, and `tools/pngdiff.py` -- a stdlib-only PNG decode, chosen so that no
+library could resample the answer -- reproduces all six numbers. That is focus seen as ink.
+
+**Two more bugs in the harnesses, and the restart that made them findable.** The box's first full
+walk lost one step
+line silently: the harness built each record line by interpolating a reader call, and when the
+reader failed, the failure went to the error stream of a window started with `-WindowStyle Hidden`,
+which is where evidence goes to die. The Undo dialog therefore looked as if it skipped a stop, and
+it took a second pass to show Tab 3 was Cancel all along; a step is a function that catches and
+always writes a line now. My rebuilt wine injector typed Shift+S for `shift-tab`, because the name
+was not in its table and an unknown word fell through to its first letter -- caught by the
+injector's own printed line (`keycode 39 with shift`) sitting next to a focus that had stopped
+moving. And all of it had to be run twice because a server restart cleared /tmp, where the
+injectors, the checker and the day's first records lived: the box still held its own copies and
+pushed them back over the one HTTP channel either host can reach, and the wine pass was re-run
+rather than quoted from memory. Re-running it is what found the Shift+S bug. A pass that cannot be
+re-run is a claim, which is the lesson the last three sections each learned separately.
+
+What the kit's dialogs still owe: `DLG_SESSIONS`, which needs a store with a conversation in it to
+be reachable at all, and the dialogs' accelerator keys -- the underlined letters -- which have been
+drawn and never pressed.

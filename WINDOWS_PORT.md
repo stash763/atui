@@ -1627,18 +1627,24 @@ a thumb follows a fourteen-step drag with fourteen `SB_THUMBTRACK` and a closing
 in this driver; and every item of the menu opens by click exactly what it opens by chord, the quit
 at the bottom included. The numbers, and the three instrument bugs that came within one line of
 recording the opposite, are in `TESTING.md` under that date. What remains of this list is different
-in kind. A real Tab walk through the kit's dialog templates is now possible and has not been done;
-the dialogs themselves have been opened by a real click and dismissed by a real Escape. The
-end-to-end run (P8) has been repeated with a hand on it since: prompt typed, the model's answer on
-the screen, and out by a real click on the menu's Quit, `destroy: the window is gone`, no process
-left. And nothing in `winui` has been built or run on anything older than Windows 10: the era
-compilers produce the objects, `winuser.h` supplies the names, and the 98/NT/2000 question for this
-front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the value a
-wheel driver
-delivers -- the sort of thing that will need checking rather than hoping.
+in kind, and the tab walk paid it the same day: every template reachable in the test config walks by
+real Tab keys in the order its live `WS_TABSTOP` words declare, identically on the box and under
+wine, with Shift+Tab retracing and radio groups proving that a group is one stop and it is the
+button that is on. Read `TESTING.md` for the detail that matters to anyone editing `dialogs.rc`: the
+script's declared stops are not the stops the front has -- a stop turns up on every control that takes
+the keyboard and on no static text, and in a radio group it belongs to the button that is on, so the
+declared stop on `&Classic` walks as `&Dark`. The end-to-end run (P8) has been repeated with a hand on
+it since: prompt typed, the model's answer on the screen, and out by a real click on the menu's Quit,
+`destroy: the window is gone`, no process left. And nothing in `winui` has been built or run on
+anything older than Windows 10: the
+era compilers produce the objects, `winuser.h` supplies the names, and the 98/NT/2000 question for
+this front is open, with `WM_MOUSEWHEEL` -- not in BC5's headers, defined by the driver from the
+value a wheel driver delivers -- the sort of thing that will need checking rather than hoping.
 
-In order from here: the older Windows targets, then the dialog tab walk by real Tab keys. The
-Windows console gaps (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc`
+In order from here: the older Windows targets; then `DLG_SESSIONS`, whose keyboard order is the one
+dialog measurement still unseen and which needs a store with a conversation in it before a menu row
+exists to open it, and with it the dialogs' accelerator keys, drawn many times and never pressed.
+The Windows console gaps (`paths.cpp`'s wide API, screen capture, `clock.cpp`'s reentrant time, a `.rc`
 with `Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` there too -- the
 windowed image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from
 where they were.
