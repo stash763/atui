@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Where two screenshots disagree, and whether one of them shows a focus rectangle.
 
-    pngdiff.py diff    a.png b.png              differing pixels, and their box
-    pngdiff.py focus   shot.png 45-68,74-97     dark pixels just inside each button
+    pngdiff.py diff      a.png b.png              differing pixels, and their box
+    pngdiff.py focus     shot.png 45-68,74-97     dark pixels just inside each button
+    pngdiff.py bars      shot.png 15-98@335,...   dark runs under each button's own label
+    pngdiff.py underlines shot.png [min-width]   every isolated short run in the picture
 
-Both verbs exist for one reason: `GetGUIThreadInfo` says the keyboard is in a
+All three verbs exist for one reason: `GetGUIThreadInfo` says the keyboard is in a
 control, and `keybd_event` is the same operating system agreeing with itself.  A
 claim about what a key did deserves a witness that did not answer the same call,
 and a window that draws a dotted rectangle inside whatever it has focused is a
@@ -17,6 +19,16 @@ three top buttons (`TESTING.md`, same date): the difference between consecutive
 photographs was the same 105x53 block shifted by exactly the 29 px pitch, and the
 dark-pixel count just inside each button's edges read 255, 231 and 235 for the
 photographed button against 16 to 40 for its two neighbours.
+
+`bars` answers the other question a screenshot is good for: an accelerator is a claim
+about ink before it is a claim about behaviour, because `&New` in a template only means
+anything once the dialog manager has eaten the ampersand and drawn a line under the N.
+WM_GETTEXT hands back the ampersand untouched -- that is what a template text is -- so
+the outside reader cannot tell a mnemonic from a control whose caption happens to hold
+one.  A button's own label ends at a known row and the two rows below it belong to
+nothing else: an underlined letter leaves a solid run of 8 to 10 pixels there and an
+unlettered caption leaves none.  Boxes are given as `x0-x1@bottom`, the bottom being the
+button's lower border, which the picture's own dark-row profile shows.
 
 Why the decoder is written out here rather than imported: a measurement carried
 by a library that resamples, colour-corrects or alpha-blends is a measurement of
@@ -149,10 +161,127 @@ def focus(path, edges, dark_below=128):
     return 0
 
 
+def bars(path, boxes, dark_below=128):
+    """The ink under a caption: a mnemonic's underline, counted rather than admired.
+
+    Each box is (x0, x1, ybot): the caption's columns and the row of the button's own
+    bottom border.  Every row in the box above that border is reported with its ink and
+    its longest run, because the judgement has to be visible: the underline is a row of
+    ink in ONE run that sits below a BLANK row, the gap being the leading the label was
+    drawn with.  A caption's own strokes are several runs and never qualify, and a row
+    whose ink continues into the next row is a descender, not an underline.  What the
+    verb prints per box is therefore the isolated runs it found, and the rows around
+    them, which is the whole of the evidence and nothing else.
+    """
+    w, h, chan, px, colours = load(path)
+    stride = w * chan
+    print('%s: %dx%d, %d colours' % (path, w, h, colours))
+
+    def row(y, x0, x1):
+        """(ink, runs, longest, x of the longest) for one row of a box."""
+        if y < 0:
+            return 0, 0, 0, 0
+        ink = runs = run = best = at = 0
+        for x in range(x0, x1 + 1):
+            i = y * stride + x * chan
+            if y < h and (px[i] + px[i + 1] + px[i + 2]) / 3.0 < dark_below:
+                ink += 1
+                if run == 0:
+                    runs += 1
+                run += 1
+                if run > best:
+                    best, at = run, x - run + 1
+                continue
+            run = 0
+        return ink, runs, best, at
+
+    for (x0, x1, ybot) in boxes:
+        found = []
+        profile = []
+        top = max(0, ybot - 14)
+        for y in range(top, ybot - 1):
+            ink, runs, best, at = row(y, x0 + 2, x1 - 2)
+            above = row(y - 1, x0 + 2, x1 - 2)
+            # Four rows into the band at the earliest: an isolated run in the band's own
+            # first rows is the top edge of something (a check box's square does this),
+            # and an underline is by definition ink under other ink.
+            if ink >= 6 and runs == 1 and above[0] == 0 and y - top >= 4:
+                found.append('row %d: one run of %d at x=%d (row %d above is blank)'
+                             % (y, best, at, y - 1))
+            if ink:
+                profile.append('%d:%d/%d' % (y, ink, runs))
+        print('  box x %d..%d bottom %d -- ink:row/runs: %s' % (x0, x1, ybot, ' '.join(profile)))
+        if found:
+            for f in found:
+                print('      underline: ' + f)
+        else:
+            print('      no underline: no single run below a blank row')
+    return 0
+
+
+def underlines(path, min_width=6, dark_below=128):
+    """Every isolated short run in the picture: candidates, widths, and nothing decided.
+
+    `bars` needs to be told where the buttons are.  This verb is the version that does
+    not: it walks the whole frame and reports each run of dark pixels, between 6 px and
+    12 px wide, whose own span is blank on the row immediately above.  That is the shape
+    a mnemonic underline has -- ink belonging to nothing, hanging under a label with a
+    row of leading between -- and stating it as a filter is the only way to find the
+    underlines without already knowing which captions were expected to have them.
+
+    The candidate list is printed in full on purpose.  Most of it is not underlines: a
+    glyph with a gap in it (the inside of a `t`, the stem of a `j` clear of its bowl) is
+    a short run under a blank row, and the honest way to separate them is the width,
+    which for the font Windows drew these dialogs in is 9 px for the line and 6 or 7 px
+    for the glyph gaps, plus one 10 px candidate that is the top edge of a check box.
+    Whoever reads this decides with the widths in front of them, which is why the verb
+    reports a width rather than an answer.
+    """
+    w, h, chan, px, colours = load(path)
+    stride = w * chan
+
+    def dark(x, y):
+        if x < 0 or x >= w or y < 0 or y >= h:
+            return False
+        i = y * stride + x * chan
+        return (px[i] + px[i + 1] + px[i + 2]) / 3.0 < dark_below
+
+    print('%s: %dx%d, %d colours -- runs of %d..12 px with their own span blank above'
+          % (path, w, h, colours, min_width))
+    found = []
+    for y in range(1, h):
+        x = 0
+        while x < w:
+            if not dark(x, y):
+                x += 1
+                continue
+            s = x
+            while x < w and dark(x, y):
+                x += 1
+            width = x - s
+            if width < min_width or width > 12:
+                continue
+            if any(dark(xx, y - 1) for xx in range(s - 1, x + 1)):
+                continue
+            found.append((y, s, x - 1, width))
+    for (y, s, e, width) in found:
+        print('  row %d: x %d..%d (%d px)' % (y, s, e, width))
+    print('  %d candidate(s); the widths are the discriminator, and these are all of them'
+          % len(found))
+    return 0
+
+
 if __name__ == '__main__':
     if len(sys.argv) >= 4 and sys.argv[1] == 'diff':
         sys.exit(diff(sys.argv[2], sys.argv[3]))
     if len(sys.argv) >= 4 and sys.argv[1] == 'focus':
         sys.exit(focus(sys.argv[2], [tuple(int(v) for v in e.split('-'))
                                      for e in sys.argv[3].split(',')]))
+    if len(sys.argv) >= 4 and sys.argv[1] == 'bars':
+        sys.exit(bars(sys.argv[2], [(int(b.split('-')[0]), int(b.split('-')[1].split('@')[0]),
+                                    int(b.split('@')[1]))
+                                    for b in sys.argv[3].split(',')]))
+    if len(sys.argv) >= 3 and sys.argv[1] == 'underlines':
+        sys.exit(underlines(sys.argv[2],
+                            int(sys.argv[3]) if len(sys.argv) >= 4 else 6))
     print(__doc__)
