@@ -1664,6 +1664,60 @@ with `Subsystem,5.01`) and the network link for the console image (`ws2_32.lib` 
 windowed image links it now, `atui.exe`'s console build does not ask for it yet) are unchanged from
 where they were.
 
+**P9 -- the desktop seam: the model gets eyes and hands, and a race that hid behind a question.**
+Every front but this one could answer the capability queries the desktop tools hang on, so on
+Windows the `tools` array that left the box never contained `screenshot`, `windows`, `app_launch`
+or their verbs: not refused -- never registered, because `captureAvailable()` answered false and
+the registration followed the answer silently. The parity gap was one build mark wide:
+`ATUI_HAVE_WIN_DESKTOP` selects `screen_win.cpp` and `appman_win.cpp` together, the two `_none`
+files exclude themselves when it is set, and CMake (`elseif(WIN32)`) and the bcc gui-app recipe
+carry the mark the same way -- in `BCC_FLAGS`, which is part of the object-cache signature, because
+a cached object compiled without the mark would otherwise link into an image whose sources say
+otherwise.
+
+What BC5's headers allow, and what the seam therefore says, is probe fact, not inference: at
+`WINVER 0x0400` there is no `SendInput`, so the hands are `CreateProcessA` for `app_launch`,
+`PostMessage` for the rest, and a toolbar button is pressed by posting `BN_CLICKED(0)` with the id
+from `GetDlgCtrlID`. Minimized windows come back from the enumeration and are marked `iconic`,
+and `captureWindow` refuses them rather than returning the desktop behind them -- a capture of the
+wrong surface is a wrong measurement, not a partial one. `tools/bcc/probe_wincap.cpp` proved the
+capture recipe on both hosts before any of it was wired: window rows that match `entrydrive`'s
+ground truth, a window destroyed and re-grabbed to show the listing is live rather than cached,
+and FNV hashes of two captures of the same desktop that agree.
+
+The seam pass itself is scripted: `tools/toolscript_server.py` plays the model deterministically --
+screenshot, `app_launch` notepad, wait, windows with children, `app_close` on the handle parsed out
+of the listing, closing answer -- and dumps every request it receives, which makes the server a
+witness the injector cannot speak for: request 001's `tools` array is the registration, and the
+tool results inside request 005 are the hands' own report. `tools/win/seam_wine.sh` and
+`tools/win/seam_box.ps1` run the same script on wine and on the Windows 10 target; both hosts pass
+it end to end, and the box's `seam_shot.bmp` decodes to the box's actual desktop -- icons, taskbar,
+clock -- at its true 1366x768. The full witness lists and the approval choreography are in
+`TESTING.md` under 2026-12-12.
+
+The pass's real catch was not in the seam. It took the deadlock the seam exposed to find that
+`retireTurnThread_()` -- the UI pump's thread reaper, running every tick -- joined the turn worker
+whenever `ChatTurn::busy()` said idle, and there is a span, measured on wine at 46 milliseconds,
+between submit writing `g_turn_ = seat.turn` and the worker's `start()` writing the state machine's
+first word, during which a live turn wears an idle face. For a normal turn the join is the whole
+turn's worth of frozen UI -- it is the explanation for the "5 second gaps" this port's records had
+been carrying since the pointer pass without a cause. For a turn parked on an approval it is fatal
+in the strict sense: the worker polls for an answer that can only arrive through a dialog the UI
+thread is not running because it is sitting in `WaitForSingleObject(INFINITE)` on that worker.
+winedbg said exactly that -- UI thread in `threadPlatformJoin`, worker alive and polling -- and the
+trace's last line before the silence was always the pump's `pretire`. The fix is two facts instead
+of a sleep: a new `tsLaunching` state claimed by the worker's first instruction, and an `armed`
+flag the UI thread sets before the thread exists and the worker clears when it takes over, so no
+instruction between submit and `start()` can answer "not busy" about a live turn. It is cross
+platform because the race is -- on Linux the window is microseconds instead of 46 milliseconds,
+which is why only occasional joins were ever seen there.
+
+Gates: era sweep 248 of 248 compile clean (two files more than the 246 the previous gates cite --
+the two seam sources); gate98 unchanged at 139 diagnostics in 12 files; the three Linux build
+directories build and pass ctest, one test each; the wine image `d33c922f...` and the box-native
+image `5b771b9e...` both ran the six-request pass with no config drift (ini hash identical before
+and after) and both hosts left with no `atui`, `entrydrive` or `notepad` process.
+
 ## Open questions
 
 1. Generator, runtime library, `_WIN32_WINNT` floor -- the three decisions above

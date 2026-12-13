@@ -8433,3 +8433,78 @@ sha256 `1B16F092...`, against `B7CB3240...` before it -- hash-checked on arrival
 with no `atui`, `entrydrive` or `notepad` process and with the config back at `CF6BDBCF02B59B9E`, and
 the two records this section quotes are in the tree beside the drivers that wrote them:
 `tools/win/records/box-dlgpass.txt` and `tools/win/records/wine-dlgpass.txt`.
+
+## 2026-12-12 -- the desktop seam, played as a script on both hosts, and the join that ate a turn
+
+**The instrument first, because it is reusable and it is the honest one.** A live model will answer
+a seam request about 80% of the time and will not do it twice the same way, and a capability whose
+test depends on a model's mood is not tested. `tools/toolscript_server.py` is an SSE server that
+plays the model: it answers `seam` with five scripted tool calls -- screenshot to `seam_shot`,
+`app_launch` notepad, `app_wait`, `windows` with children, `app_close` on the handle parsed out of
+act 4's own result -- and then a plain content answer, `seam-pass-done`. Every POST is dumped to
+`NNN.json` before any answer is composed, and the dump is the witness the injector cannot speak
+for: request 001 carries the `tools` array -- the front's own statement that the capability queries
+answered yes -- and request 005 carries every tool result, in the model's transcript, as produced
+by the seam on the host. The first script had six tool acts and died on a real app limit worth
+knowing: `kMaxToolRounds = 6` in `chat_turn.cpp` refuses a turn's seventh round ("the model asked
+for tools 6 times without answering"), so six tool calls leave no room for the closing answer;
+the script performs five and closes on the sixth round. That was a measurement, not a server bug,
+and it is in the server's docstring so the next person does not "fix" the app.
+
+**The two drivers, and what each witness proves.** `tools/win/seam_wine.sh` (wine, Xvfb-backed
+display :0) and `tools/win/seam_box.ps1` (the Windows 10 target, launched detached through a
+`.cmd` wrapper because a driver started inside the remote shell dies with the shell's tool call --
+and the wrapper wants `"C:\Program Files\Git\bin\bash.exe"` quoted; the unquoted path with spaces
+is why one build silently never ran). The witnesses, none of them the injector's word: the
+server's dump for registration and for tool results; `seam_shot.bmp` itself, decoded and looked
+at; the front's transcript rows in the `hardwwin.log` shadow dump; `entrydrive wins` for notepad's
+life; the ini hash before and after for drift. Wine passed with request 001 carrying all nine
+desktop tools, a 1536x1024 capture of the desktop as drawn, notepad pid 336 listed with its Edit
+child and then gone, ini `118d5a7f72eadcc4` unchanged. The box passed with its native image
+(`5b771b9e...`): the transcript rows say `app_launch: started ... notepad.exe (foreground, pid
+8952)`, `5 top-level window(s): 0x2050866 156x156 1025x525 "Untitled - Notepad"` with
+`0x640634 ... class:Edit` under it, `app_close: WM_CLOSE posted to 0x2050866`, and
+`seam-pass-done` rendered as the answer; `seam_shot.bmp` is 3148854 bytes of the box's real
+desktop at 1366x768 -- the same icons, taskbar and clock a windows-remote Screenshot shows --
+and the ini hash round-tripped identical.
+
+**The approval choreography is the same on both hosts, and it says something.** These tools are
+rung-3 "cannot be checked" asks, so each call parks the turn behind the TVision Confirm dialog,
+and the drivers must play the human: a posted Alt+Y chord never reaches it (the dialog is TVision's
+own keyboard loop, not a Win32 dialog manager), so the recipe is the one the pointer pass earned --
+click the title bar for real focus, press Alt+Y for real -- after which the tool runs and the
+transcript says `(you allowed it)`. Wine counted three approvals, which is exactly the three tools
+that ask; the box loop detected the dialog every second it stood, which is the detector being
+honest about a dialog still open rather than fifteen dialogs.
+
+**Then the seam's first run deadlocked, and the deadlock was the app's, not the seam's.** The pass
+stopped at the first approval: the permission log line arrived, the dialog never painted, and the
+frame stopped answering -- while `entrydrive`'s PostMessage verbs (type, geom, alt) kept
+succeeding, which fooled an earlier read into thinking the pump lived. It did not. winedbg on the
+wine process (`bt all` on the wine-pid from `entrydrive wins`, hex) put the UI thread in
+`WaitForSingleObject(INFINITE)` from `threadPlatformJoin` and the worker alive and polling its
+50 ms wait forever -- a question the UI thread was asked to answer sitting behind a dialog the UI
+thread was not running. The `ATUI_TURN_DEBUG` marker trail narrowed it to one instruction: the
+last line was always `pretire`, i.e. inside `retireTurnThread_()`, the pump's tick-time thread
+reaper. The reaper joins when `busy()` says the turn is over, and `busy()` reads a state only the
+worker writes -- so across the span between submit's `g_turn_ = seat.turn` and the worker's
+`start()` reaching `state_ = tsAsking` (46 ms of wine thread startup and provider setup after the
+`ask` marker; microseconds on Linux), a live turn looks finished and the next tick joins it.
+With an approval parked that is fatal; in normal turns it is the UI frozen for the join and the
+rest of the turn -- the cause of the "5 second gaps" the pointer pass recorded and could not
+explain. The fix claims the launch from both ends: a `tsLaunching` state written by the worker's
+first instruction, and `TurnTask::arm()` set by the UI thread before the thread exists, cleared
+by that same first instruction, checked by the reaper. A stale `armed` can only delay a join by
+one tick, which is the safe direction; `launchFailed()` covers the thread that started and then
+found nothing to send, so no phantom-busy turn can hold the thread hostage either. The
+`qtry`/`qtook` markers stay on the sanctioned `turnDebug_` channel -- they are free when
+`ATUI_TURN_DEBUG` is unset, and they are what turned this from a mystery into a line number.
+Two instrument bugs died on the way, both worth one line: the drivers parsed `entrydrive geom`
+by matching `^frame`, which matches `frame client:` first and has no position in it (anchor on
+the colon; the numbers are fields 3 and 5), and a box driver must be re-staged before every run,
+because a stale script on disk silently reproduces the previous pass.
+
+Gates: era sweep 248 of 248 compile clean (two new seam sources over the previous 246); gate98
+unchanged at 139 diagnostics in 12 files; the three Linux configurations build and pass ctest,
+one test each. Both hosts left idle -- no `atui`, `entrydrive`, `notepad` or scripted-server
+process, ini hashes identical to their before-run values, Windows control released.
