@@ -290,6 +290,10 @@ build_os2_pm() {
     # default, so pass it explicitly (build.cmd did the same with an arg).
     wrc -bt=os2 tools/os2/atuipm.rc "$os2_pm_objs/atui.exe" \
         > "$os2_pm_objs/wrc.log" 2>&1 || { echo "  wrc failed"; tail -5 "$os2_pm_objs/wrc.log"; return 1; }
+    # wrc leaves the compiled script beside the .rc it read. It is an
+    # intermediate of an embed that has already happened, and the tree has no
+    # place for it, so it does not get to stay.
+    rm -f tools/os2/atuipm.res
     file "$os2_pm_objs/atui.exe"
     echo "  image: $os2_pm_objs/atui.exe (resources: $(~/tools/2ine/lx_dump "$os2_pm_objs/atui.exe" 2>/dev/null | grep -m1 'resource table entries' || echo unknown))"
 }
@@ -509,6 +513,7 @@ link_win() {
         -i="$OWINC_NT" -i=. dialogs.rc "$win_objs/atui.exe" ) \
         > "$win_objs/wrc.log" 2>&1 \
         || { echo "  wrc failed"; tail -5 "$win_objs/wrc.log"; return 1; }
+    rm -f tvision/source/winui/dialogs.res    # the same byproduct, see os2pm
     file "$win_objs/atui.exe"
     # The same check bcc-run makes: the dialog caption is UTF-16 text in the
     # resource, so its presence says the resource table is really there.

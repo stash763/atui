@@ -46,3 +46,7 @@ build-nothreads/
 # BMP the self-test round-trips through (transient by design)
 atui_shot_*.bmp
 atui_screen_test.bmp
+
+# where tools/bcc/bcc-run.sh puts a compile's message: one .err per file, in the
+# directory it runs from, and the same for the one-off probes under /tmp
+*.err
