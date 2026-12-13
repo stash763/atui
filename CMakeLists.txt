@@ -197,6 +197,7 @@ if(ATUI_BUILD_TESTS)
         "${ATUI_TESTS_DIR}/hostenv_test.cpp"
         "${ATUI_TESTS_DIR}/promptfile_test.cpp"
         "${ATUI_TESTS_DIR}/sessions_test.cpp"
+        "${ATUI_TESTS_DIR}/preview_test.cpp"
     )
 endif()
 

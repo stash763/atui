@@ -11,6 +11,7 @@
 #include "tools/json_args.h"
 #include "tools/edit_file_tool.h"
 #include "tools/run_command_tool.h"
+#include "tools/preview.h"    // kMaxPreview: the budget the previews are cut to
 #include "tools/permissions.h"
 #include "tools/judge.h"
 #include "core/journal.h"
@@ -86,6 +87,9 @@ void init_promptfile_tests();
 // Defined in tests/sessions_test.cpp (always built): the session
 // store's seat arithmetic and the title cut.
 void init_sessions_tests();
+// Defined in tests/preview_test.cpp (always built): the shaping a tool
+// call goes through before it is printed, whose input is model-produced.
+void init_preview_tests();
 // Defined in tests/turn_queue_test.cpp (network builds only): the hand-off between a
 // turn on a thread and the screen that draws it -- ordering, and the approval round trip.
 void init_turn_queue_tests();
@@ -2024,44 +2028,56 @@ int test_tool_call_previews()
     if( rc.callPreview( "{\"command\":\"a\\u0001b\"}" ) != "a?b" )
         return -4;
 
-    // An over-long argument is clipped instead of flooding the transcript.
-    std::string big( 2048, 'x' );
-    std::string clipped = rc.callPreview( "{\"command\":\"" + big + "\"}" );
-    if( clipped.size() <= 1000 )
+    // A command the user is asked to approve arrives as written, line breaks
+    // included: the box hangs what it has to wrap, so there is nothing to
+    // flatten here, and a trailing newline does not add an empty row.
+    if( rc.approvalSummary( "{\"command\":\"cd build\\nmake -j4\\n\"}" )
+        != "Run command:\n  $ cd build\nmake -j4" )
         return -5;
-    if( clipped.compare( clipped.size() - 3, 3, "..." ) != 0 )
+
+    // An over-long argument is clipped instead of flooding. The budget is a
+    // whole script, though: a command of fifteen hundred bytes is shown in
+    // full, and only a pasted file is cut.
+    std::string script( 1500, 'x' );
+    if( rc.callPreview( "{\"command\":\"" + script + "\"}" ) != script )
         return -6;
+    std::string big = std::string( atui::tools::kMaxPreview * 2, 'x' );
+    std::string clipped = rc.callPreview( "{\"command\":\"" + big + "\"}" );
+    if( clipped.size() <= atui::tools::kMaxPreview )
+        return -7;
+    if( clipped.compare( clipped.size() - 3, 3, "..." ) != 0 )
+        return -8;
 
     // Nothing usable to show still names the tool.
     if( rc.callPreview( "{}" ).find( "run_command" ) == std::string::npos )
-        return -7;
+        return -9;
 
     // An edit names the file, the mode and both sides of the replacement.
     atui::tools::EditFileTool ed;
     std::string p = ed.callPreview( "{\"path\":\"src/main.cpp\","
         "\"old_text\":\"retrun 1\",\"new_text\":\"return 1\"}" );
     if( !containsSub( p, "edit_file \"src/main.cpp\"" ) )
-        return -8;
-    if( !containsSub( p, "(first match)" ) )
-        return -9;
-    if( !containsSub( p, "- old: \"retrun 1\"" ) )
         return -10;
-    if( !containsSub( p, "+ new: \"return 1\"" ) )
+    if( !containsSub( p, "(first match)" ) )
         return -11;
+    if( !containsSub( p, "- old: \"retrun 1\"" ) )
+        return -12;
+    if( !containsSub( p, "+ new: \"return 1\"" ) )
+        return -13;
     p = ed.callPreview( "{\"path\":\"a.c\",\"old_text\":\"x\","
                         "\"new_text\":\"y\",\"all\":true}" );
     if( !containsSub( p, "(all matches)" ) )
-        return -12;
+        return -14;
     // Newlines inside the replaced text stay escaped, so the record is one line
     // per side rather than a wall of text.
     p = ed.callPreview( "{\"path\":\"a.c\",\"old_text\":\"a\\nb\",\"new_text\":\"c\"}" );
     if( !containsSub( p, "- old: \"a\\nb\"" ) )
-        return -13;
+        return -15;
 
     // A tool with nothing specific to show falls back to its name.
     atui::tools::TimeTool tm;
     if( tm.callPreview( "{}" ) != "get_time" )
-        return -14;
+        return -16;
     return 0;
 }
 
@@ -3760,6 +3776,7 @@ void init()
     init_hostenv_tests();
     init_promptfile_tests();
     init_sessions_tests();
+    init_preview_tests();
 
 #ifdef ATUI_HAVE_NETWORK
     // Real-server tests, last: they retarget the process-wide provider, and

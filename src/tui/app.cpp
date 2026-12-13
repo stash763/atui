@@ -485,16 +485,7 @@ int showApprovalDialog_( const atui::tools::ApprovalRef &req )
 {
     // The keys are spelled out because the box is safe by default: Enter and
     // Esc decline, so approving has to be a deliberate keystroke.
-    std::string body = "The model wants to run the \"" + req->tool +
-                       "\" tool.\n\n" + req->summary;
-    // Why it is asking in the first place: the same sentence the transcript
-    // records and the log writes, so "what rule put this in front of me" gets
-    // answered where the decision is made.
-    if( !req->reason.empty() )
-        body += "\n\nWhy it is asking: " + req->reason;
-    body += "\n\nAllow this to run?\n"
-            "(Alt-Y yes, Alt-R yes and remember this exact command, Enter no)";
-
+    //
     // Wide enough to show a command, narrow enough to keep the frame on screen.
     const short deskW = TProgram::deskTop ? TProgram::deskTop->size.x : 80;
     const short deskH = TProgram::deskTop ? TProgram::deskTop->size.y : 25;
@@ -502,11 +493,61 @@ int showApprovalDialog_( const atui::tools::ApprovalRef &req )
     if( textW > deskW - 12 ) textW = (short) ( deskW - 12 );
     if( textW < 24 )         textW = 24;
 
-    std::vector<std::string> rows = wrapText_( body, textW );
-    // Never taller than the desktop. The command is early in the message, so an
-    // extreme clip loses the closing question rather than the command.
+    // The box is laid out in three parts and wrapped in three parts, because one
+    // part of it cannot be allowed to lose its last rows. This used to be one
+    // string wrapped once and cut at the bottom, and the measurement of that on
+    // a 24-row terminal with a long command was a box of script whose closing
+    // question had been cut off: an "Allow this to run?" that is not on the
+    // screen is not a question.
+    std::vector<std::string> head = wrapText_(
+        "The model wants to run the \"" + req->tool + "\" tool.", textW );
+
+    // The command, at two columns less and hung under the frame: a line long
+    // enough to wrap continues under the command rather than at the margin,
+    // which is the difference between one command over three rows and three
+    // things that all look like they are about to run. (The transcript's record
+    // does the same; see the kTool branch of relayout().)
+    std::vector<std::string> cmd = wrapText_( req->summary, textW - 2 );
+    for( size_t i = 0; i < cmd.size(); ++i )
+        cmd[i] = "  " + cmd[i];
+
+    // Why it is asking in the first place: the same sentence the transcript
+    // records and the log writes, so "what rule put this in front of me" gets
+    // answered where the decision is made.
+    std::vector<std::string> tail;
+    if( !req->reason.empty() )
+    {
+        tail.push_back( std::string() );
+        std::vector<std::string> why =
+            wrapText_( "Why it is asking: " + req->reason, textW );
+        tail.insert( tail.end(), why.begin(), why.end() );
+    }
+    tail.push_back( std::string() );
+    std::vector<std::string> ask = wrapText_(
+        "Allow this to run?\n"
+        "(Alt-Y yes, Alt-R yes and remember this exact command, Enter no)", textW );
+    tail.insert( tail.end(), ask.begin(), ask.end() );
+
+    // Never taller than the desktop. The command gives up the rows: it is the
+    // only part of the box that is commentary on something else, and what is
+    // missing is said out loud with "...".
     short maxRows = (short) ( deskH - 8 );
     if( maxRows < 1 ) maxRows = 1;
+    int cmdRoom = (int) maxRows - (int) head.size() - (int) tail.size() - 1;
+    if( cmdRoom < 1 ) cmdRoom = 1;
+    if( (int) cmd.size() > cmdRoom )
+    {
+        cmd.resize( (size_t) cmdRoom );
+        cmd.back() += "...";
+    }
+
+    std::vector<std::string> rows = head;
+    rows.push_back( std::string() );
+    rows.insert( rows.end(), cmd.begin(), cmd.end() );
+    rows.insert( rows.end(), tail.begin(), tail.end() );
+    // The same clip as always, for a terminal too short for the parts: the
+    // closing question is worth more than the command, so this cuts the wrong
+    // end and is only here so the box has a chance of fitting.
     if( (short) rows.size() > maxRows )
     {
         rows.resize( maxRows );
@@ -1193,23 +1234,30 @@ private:
                 // conversation off screen: the command first - it *is* the
                 // record, so it is never cut - then as much of the result as
                 // fits, then the hint that expands it.
-                int  outW = ( width > 12 ) ? width - 2 : width;
+                int outW = ( width > 12 ) ? width - 2 : width;
                 std::vector<std::string> rl = wrapText_( out, outW );
                 trimBlankRows_( rl );
 
-                std::string cmd = "$ ";
-                for( size_t i = 0; i < text.size(); ++i )
-                {
-                    if( text[i] == '\n' ) cmd += "\n  ";
-                    else                   cmd += text[i];
-                }
-                std::vector<std::string> cl = wrapText_( cmd, width );
+                // The marker and the indent go on the rows *after* wrapping, not
+                // into the text before it: "$ " and "\n  " folded into the string
+                // wrap only indents the lines the command itself broke, so a
+                // command line longer than the terminal came back to the margin
+                // on its second row and read as two records.
+                std::vector<std::string> cl = wrapText_( text, outW );
+                for( size_t i = 0; i < cl.size(); ++i )
+                    cl[i] = std::string( i == 0 ? "$ " : "  " ) + cl[i];
 
-                // The permission note, on its own row, marked like a comment so
-                // it cannot be mistaken for the command or for its output.
+                // The permission note, on its own rows, marked like a comment so
+                // it cannot be mistaken for the command or for its output. Four
+                // columns, hung the same way: "# ..." then blanks under it.
                 std::vector<std::string> nl;
                 if( !note.empty() )
-                    nl = wrapText_( "  # " + note, width );
+                {
+                    int noteW = ( width > 12 ) ? width - 4 : width;
+                    nl = wrapText_( note, noteW );
+                    for( size_t i = 0; i < nl.size(); ++i )
+                        nl[i] = std::string( i == 0 ? "  # " : "    " ) + nl[i];
+                }
 
                 bool   foldable = cl.size() + nl.size() + rl.size()
                                   > (size_t) kToolRows;

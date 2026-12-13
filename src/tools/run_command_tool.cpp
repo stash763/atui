@@ -778,7 +778,11 @@ std::string RunCommandTool::approvalSummary( const std::string &argumentsJson ) 
     jsonStringArg( argumentsJson, "command", command );
     if( command.empty() )
         return "Run a shell command (no command given)";
-    return "Run command:\n  $ " + oneLineClip( command, 200 );
+    // The command as written, line breaks and all: the box wraps what does not
+    // fit and hangs the rows it breaks, so a three-line script is three lines to
+    // read rather than one flattened line of 200 characters and an ellipsis. The
+    // budget is the box's own, not the record's -- see kMaxApprovalPreview.
+    return "Run command:\n  $ " + previewClip( command, kMaxApprovalPreview );
 }
 
 std::string RunCommandTool::callPreview( const std::string &argumentsJson ) const

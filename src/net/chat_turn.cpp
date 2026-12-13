@@ -273,12 +273,15 @@ void ChatTurn::decideCurrentCall()
         atui::tools::ToolRegistry::instance().find( callName_ );
 
     // Recorded the moment it is asked for, so what was done stays visible afterwards
-    // and an unknown tool is at least recorded with its raw arguments.
+    // and an unknown tool is at least recorded with its raw arguments: the same
+    // budget as a known one, because for a tool this build has never seen those
+    // arguments are the whole record of the call.
     if( sink_ )
     {
         const std::string preview =
             tool ? tool->callPreview( callArgs_ )
-                 : callName_ + " " + atui::tools::previewClip( callArgs_, 200 );
+                 : callName_ + " " + atui::tools::previewClip( callArgs_,
+                                                               atui::tools::kMaxPreview );
         sink_->onToolCall( preview );
     }
 
