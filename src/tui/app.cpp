@@ -1659,6 +1659,15 @@ public:
         if( event.what == evMouseDown )
         {
             focus();
+            // A click inside a text box means "type here", so it moves the
+            // caret.  Taking the focus without moving the caret is invisible
+            // work whenever the caret was somewhere else, which is the normal
+            // case: clicking into the middle of a wrapped message to fix a
+            // word left the caret at the end and the fix went to the bottom of
+            // the message (measured -- a click at column 11 of a 38-column line
+            // put the next character at column 40).
+            placeCaretAt( event.mouse.where );
+            relayoutPanels_();
             clearEvent( event );
             return;
         }
@@ -1774,6 +1783,31 @@ protected:
             p += bytes;
         }
         return start + p;
+    }
+
+    // Moves the caret to a mouse click.  The wrapped row under the pointer,
+    // however many columns into it the pointer was: `offsetAtColumn` is the
+    // same walk caretPos() inverts, so a click lands on a character boundary
+    // and a click on the right half of an ideograph lands in front of it,
+    // which is where the character the user is pointing at begins.
+    // Coordinates outside the text are clipped rather than refused: a click
+    // below the last row of a two-line message means the end of that message,
+    // and a click on the separator row above it means the same column of the
+    // first row, since the separator is part of this view and the click landed
+    // in the box either way.
+    void placeCaretAt( const TPoint &where )
+    {
+        rewrap( columnWidth() );
+        if( rows_.empty() ) { cursor_ = 0; return; }
+        int visRows = size.y - 1;               // row 0 of the view is the separator
+        if( visRows < 1 ) visRows = 1;
+        const TPoint p = makeLocal( where );
+        int row = top_ + p.y - 1;
+        if( row < top_ ) row = top_;
+        if( row > top_ + visRows - 1 ) row = top_ + visRows - 1;
+        if( row > (int) rows_.size() - 1 ) row = (int) rows_.size() - 1;
+        if( row < 0 ) row = 0;
+        cursor_ = offsetAtColumn( row, p.x );
     }
 
     // Move the caret up/down one visual row, keeping the column where possible.
