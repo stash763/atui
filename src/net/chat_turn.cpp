@@ -45,7 +45,11 @@ ChatTurn::ChatTurn()
 bool ChatTurn::start( const std::string &userMessage, Sink *sink,
                       int connectSeconds, int idleSeconds )
 {
-    if( busy() )
+    // A turn may be started by the thread that already claimed it (the worker
+    // between `markLaunching` and this call), but by nobody else while it is
+    // live; and a finished turn starts again, which is what a second message
+    // in a session is.
+    if( busy() && state_ != tsLaunching )
         return false;
 
     sink_ = sink;

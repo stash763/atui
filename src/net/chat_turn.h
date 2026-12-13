@@ -93,6 +93,19 @@ public:
 
     bool busy() const { return state_ != tsIdle && state_ != tsDone; }
 
+    // The launch, claimed by the thread that is about to start this turn and
+    // before `start()` has written the state machine's first word.  `busy()`
+    // alone is not enough to guard a join against it: between the task being
+    // taken and `start()` reaching its assignment the turn is a live thread
+    // wearing an idle face, and the UI thread that reads that face sits down
+    // and waits for it (measured: `pretire` forty-six ms after Enter, forever,
+    // and on wine the same join behind every approval dialog that never was).
+    // `markLaunching` is the worker's first instruction; `launchFailed` is
+    // what it says if `start()` then refuses, so a turn that was never asked
+    // cannot hold the thread hostage either.
+    void markLaunching() { state_ = tsLaunching; }
+    void launchFailed()  { state_ = tsDone; }
+
     // The user's answer to `onApprovalNeeded`.  Late answers (after the turn ended
     // or was cancelled) are ignored rather than applied to whatever runs next.
     void answerApproval( bool allow, bool allowSession );
@@ -110,6 +123,7 @@ private:
     enum State
     {
         tsIdle,              // built, never started
+        tsLaunching,         // a thread has claimed it; start() has not spoken yet
         tsAsking,            // a model request is in flight
         tsJudging,           // the permission agent is describing a call
         tsAwaitingApproval,  // the user has the question

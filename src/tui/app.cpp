@@ -2482,7 +2482,7 @@ void appendReply_( const char *text )
 class TurnTask : public atui::core::Task
 {
 public:
-    TurnTask() : turn_( 0 ), queue_( 0 ) {}
+    TurnTask() : turn_( 0 ), queue_( 0 ), armed_( false ) {}
 
     void set( atui::net::ChatTurn &turn, atui::net::TurnQueue &queue,
               const std::string &message )
@@ -2492,14 +2492,39 @@ public:
         message_ = message;
     }
 
+    // The launch window: from the moment submit decides a thread will run this
+    // task until the worker has the task in hand.  During it the thread exists
+    // but the turn's own state has not left `tsIdle`, so `busy()` -- which means
+    // "the state machine has something", and reads a member only the worker
+    // writes -- answers no. A tick landing there used to read "turn over",
+    // retire the thread with it, and `join()`: the UI waiting on a worker that
+    // was about to ask the UI a question.  Measured on wine: the pump's last
+    // line was `pretire`, forty-six milliseconds after the Enter, forever.
+    //
+    // `armed` closes that window with a fact the UI thread itself set before
+    // creating the worker: there is a turn about to start. It is read only by
+    // the joiner, and it is cleared by the worker's first instruction; a stale
+    // "armed" can only delay a join by one tick, which is the safe direction.
+    void arm()    { armed_ = true; }
+    void disarm() { armed_ = false; }
+    bool armed() const { return armed_; }
+
     virtual void run()
     {
+        // Claim the turn in the state machine before anything else reads it:
+        // the launch is what the UI thread must not mistake for an idle turn
+        // (see ChatTurn::markLaunching), and `armed` only covers the span
+        // before this stack existed -- the two overlap so that there is no
+        // instruction between them that answers "not busy" to a live turn.
+        turn_->markLaunching();
+        armed_ = false;
         if( !turn_->start( message_, queue_ ) )
         {
             // Nothing was sent: say so, because the user already pressed Enter.
             // (Busy is not this: the caller refuses that before starting the thread.)
             queue_->onStatus( "the model was not asked (is a provider configured?)" );
             queue_->onTurnFinished( false );
+            turn_->launchFailed();
             return;
         }
         // Run it to the end.  This is the whole reason for the thread: every wait in
@@ -2556,6 +2581,7 @@ private:
     atui::net::ChatTurn  *turn_;
     atui::net::TurnQueue *queue_;
     std::string           message_;
+    bool                  armed_;
 };
 
 TurnTask g_task_;
@@ -2609,6 +2635,10 @@ void retireTurnThread_()
 {
 #ifdef ATUI_HAVE_NETWORK
     if( !g_turnThread_.running() )
+        return;
+    // A launch in progress is not a finished turn, whatever `busy()` says
+    // before the worker has written the state machine's first word.
+    if( g_task_.armed() )
         return;
     if( g_turn_ != 0 && g_turn_->busy() )
         return;
@@ -2696,7 +2726,14 @@ void pumpChat_()
     // it.  That is what wakes the worker; with no threads it is the next tick's
     // `drive()` that hands the answer over.
     atui::tools::ApprovalRef question;
-    if( g_queue_.takeQuestion( question ) )
+    // `qtry`/`qtook` because a hang right here has two very different shapes: a
+    // takeQuestion that never returns is the queue's mutex held by the worker,
+    // while a qtook 0 that repeats is a question that was never parked.  The
+    // pair tells them apart without symbols.
+    turnDebug_( "qtry", 0, 0 );
+    const bool qTaken = g_queue_.takeQuestion( question );
+    turnDebug_( "qtook", qTaken ? 1 : 0, 0 );
+    if( qTaken )
     {
         // Asked to stop, so do not ask: the answer to a permission question that is
         // not going to be answered is the safe one, and there is no point drawing a
@@ -2948,13 +2985,22 @@ bool submitMessage_( const String &msg )
     // of memory, out of handles) takes the same fallback rather than failing: the user
     // asked for an answer, not for a report about threads.
     std::string why;
+    // Armed before the thread exists, cleared by its first instruction: see
+    // TurnTask::armed_ for the window this closes.
+    g_task_.arm();
     const bool threaded = atui::core::threadsAvailable()
                           && g_turnThread_.start( g_task_, &why );
     turnDebug_( "ask", (long) message.size(), threaded ? 1 : 0 );
-    if( !threaded && !g_turn_->start( message, &g_queue_ ) )
+    if( !threaded )
     {
-        g_transcript_->appendStatus( "(busy, try again)" );
-        return false;
+        // No worker will clear the flag; the turn starts on this stack, one way
+        // or the other, and there is no thread to wait for either way.
+        g_task_.disarm();
+        if( !g_turn_->start( message, &g_queue_ ) )
+        {
+            g_transcript_->appendStatus( "(busy, try again)" );
+            return false;
+        }
     }
 
     appendUser_( msg.c_str() );
