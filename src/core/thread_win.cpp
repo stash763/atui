@@ -1,14 +1,20 @@
 // Windows threads: `_beginthreadex` for the thread and the thread handle for the
 // join, which is the pair that keeps the C runtime happy.
 //
-// Not run on a Windows machine yet, and said plainly rather than implied: the shape is
-// the documented one (`CreateThread` would create a thread whose C runtime state is
-// missing, which is the same trap as `DosCreateThread` on OS/2 and for the same
-// reason), and it compiles, but the platform-specific behaviour this file is about,
-// whether `_beginthreadex` and `WaitForSingleObject` do what the header says under the
-// compiler atui is built with there, is unmeasured.  The OS/2 and POSIX halves were
-// measured first precisely so that this file could be a translation of a known-working
-// design rather than a guess at one.
+// This path is not unmeasured any more.  `thread.h` selects it for every
+// `_WIN32` build, and the images built that way have run on wine and on the
+// Windows 10 x86 box since the first gui-app turn: the streaming reader of a
+// live chat turn is a thread from this file, and TESTING.md keeps the runs
+// where such a turn arrived delta by delta on both hosts (the live-endpoint
+// turns on the box, and the cross-machine streaming turn recorded under the
+// network journal).  What was owed here — whether `_beginthreadex` and
+// `WaitForSingleObject` do what the header says under Borland 5.02's C
+// runtime on a real Windows — is what those turns paid: a thread that never
+// started, or a join that never returned, would have left the transcript
+// without an answer, and there were answers.  The shape (`CreateThread`
+// would create a thread whose C runtime state is missing, the same trap as
+// `DosCreateThread` on OS/2 and for the same reason) is unchanged from when
+// it was the guess; it is now also the observed one.
 #include "thread_platform.h"
 
 #if defined( ATUI_HAVE_THREADS ) && defined( _WIN32 )
