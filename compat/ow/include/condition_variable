@@ -1,0 +1,19 @@
+/* condition_variable -- <condition_variable> for the Open Watcom Windows build.
+
+   Watcom v2 has no condition_variable under that name -- it carries an 8.3
+   stub called `conditio` whose std namespace says "TODO", same as its <mutex>
+   (measured 2026-12-13).  atui asks for the real thing in src/tools/approval.h:
+   the approval handshake, where a waiting thread's timeout has to mean
+   "refuse", so a header that declares nothing is not an acceptable answer.
+
+   The body is compat/bcc's proven Windows one (the same object: a wait built
+   on a semaphore and a message-pump-safe wait, with its deviations written
+   down there).  This file only exists because BC5 opens the truncated name and
+   Watcom opens the full one; see compat/ow/include/mutex for why a forwarder
+   beats a copy.
+*/
+
+#ifndef ATUI_OW_COMPAT_CONDITION_VARIABLE
+#define ATUI_OW_COMPAT_CONDITION_VARIABLE
+#include "../../bcc/include/conditio.h"
+#endif

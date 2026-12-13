@@ -1,0 +1,13 @@
+/* chrono -- <chrono> for the Open Watcom Windows build.
+
+   Watcom v2's <chrono> is the same "TODO" stub as its <mutex> (measured
+   2026-12-13), and atui needs steady time in three places -- the tool
+   subprocess deadline, the approval timeout, the judge's elapsed time.  The
+   body is compat/bcc's QueryPerformanceCounter clock, deviations included;
+   see compat/ow/include/mutex for why this is a forwarder and not a copy.
+*/
+
+#ifndef ATUI_OW_COMPAT_CHRONO
+#define ATUI_OW_COMPAT_CHRONO
+#include "../../bcc/include/chrono.h"
+#endif

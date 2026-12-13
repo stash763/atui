@@ -227,88 +227,6 @@ link_os2_console() {
     echo "  image: $os2_atui_objs/atui.exe"
 }
 
-# --------------------------------------------------------------------
-#  OS/2 PM: the build.cmd pmdrv + pmlib + pmexe sequence.
-#
-#  The one external thing it needed -- RC/2 appending atuipm.rc after the
-#  link -- is what `wrc -bt=os2` does here (the v2 tool's own banner calls
-#  itself "Windows and OS/2 Resource Compiler").  Measured against the
-#  headerless numeric atuipm.rc unchanged: 11 resource table entries in the
-#  LX image, menu 256 and dialogs 901..907 the way hardwspm expects them.
-#  The link splices tvisionpm.lib exactly as the box does: hardwvos2 out,
-#  hardwspm and pmdlg in, one driver in the image or the linker resolves
-#  a duel of duplicated THardwareInfo symbols however it feels.
-# --------------------------------------------------------------------
-build_os2_pm() {
-    echo "=== OS/2 PM: driver and seam objects (-DATUI_PM) ==="
-    mkdir -p "$os2_pm_objs" || return 1
-    _pmone() { os2_compile_one "$1" "$os2_pm_objs" -DATUI_PM; }
-    _pmseam() { os2_compile_one "$1" "$os2_pm_objs" -DATUI_PM -DATUI_HAVE_OS2_PM; }
-    run_many 2 _pmone tvision/source/tvision/hardwspm.cpp \
-        tvision/source/tvision/pmdlg.cpp || true
-    run_many 2 _pmseam src/platform/screen_os2.cpp src/platform/appman_os2.cpp || true
-    [ "$(ls "$os2_pm_objs"/*.o 2>/dev/null | wc -l)" -eq 4 ] || { echo "  pm objects: want 4"; return 1; }
-    # The seam objects from the console pass (screen_none/appman_none)
-    # registered "no capture" -- they stay out of this link, named off the
-    # list rather than deleted from the cache, which the console image
-    # still needs.
-    cp "$os2_tvision_objs/tvision.lib" "$os2_pm_objs/tvisionpm.lib" || return 1
-    wlib -q "$os2_pm_objs/tvisionpm.lib" -hardwvos2 \
-        +"$os2_pm_objs/hardwspm.o" +"$os2_pm_objs/pmdlg.o" \
-        > "$os2_pm_objs/wlibpm.log" 2>&1 || { echo "  splice failed"; tail -3 "$os2_pm_objs/wlibpm.log"; return 1; }
-    # Verify like the box: exactly one driver object inside, never both.
-    local drv
-    drv=$(strings -a "$os2_pm_objs/tvisionpm.lib" | grep -coE "hardwv?spm|hardwvos2" || true)
-    echo "  tvisionpm.lib spliced (driver-name lines: $drv; 2 hardwspm + 0 hardwvos2 expected)"
-    echo "=== link PM image (system os2v2_pm) ==="
-    local rsp="$os2_pm_objs/linkpm.rsp"
-    {
-        echo "system os2v2_pm"
-        echo "name $os2_pm_objs/atui.exe"
-        echo "op m"
-        echo "option stack=256k"
-        local f
-        for f in "$os2_atui_objs"/*.o; do
-            case "$f" in
-                */screen_none.o|*/appman_none.o) continue ;;
-            esac
-            echo "file $f"
-        done
-        echo "file $os2_pm_objs/screen_os2.o"
-        echo "file $os2_pm_objs/appman_os2.o"
-        echo "library $os2_pm_objs/tvisionpm.lib"
-        echo "library $WATCOM/lib386/os2/os2386.lib"
-        echo "library $WATCOM/lib386/os2/tcpip32.lib"
-    } > "$rsp"
-    wlink @"$rsp" > "$os2_pm_objs/linkpm.log" 2>&1
-    local rc=$?
-    tail -3 "$os2_pm_objs/linkpm.log"
-    [ $rc -eq 0 ] && [ -f "$os2_pm_objs/atui.exe" ] || { echo "PM LINK FAILED"; return 1; }
-    # Resources, the way RC/2 did them on the box -- same script, same
-    # append semantics.  wrc wants the exe named after the .rc base by
-    # default, so pass it explicitly (build.cmd did the same with an arg).
-    wrc -bt=os2 tools/os2/atuipm.rc "$os2_pm_objs/atui.exe" \
-        > "$os2_pm_objs/wrc.log" 2>&1 || { echo "  wrc failed"; tail -5 "$os2_pm_objs/wrc.log"; return 1; }
-    file "$os2_pm_objs/atui.exe"
-    echo "  image: $os2_pm_objs/atui.exe (resources: $(~/tools/2ine/lx_dump "$os2_pm_objs/atui.exe" 2>/dev/null | grep -m1 'resource table entries' || echo unknown))"
-}
-
-target_os2pm() {
-    # needs the console objects: tvision.lib and obj/at are shared input.
-    [ -f "$os2_tvision_objs/tvision.lib" ] || build_os2_tvision || return 1
-    [ "$(ls "$os2_atui_objs"/*.o 2>/dev/null | wc -l)" -gt 0 ] || {
-        echo "=== atui program (OS/2, for the PM link) ==="
-        mkdir -p "$os2_atui_objs" || return 1
-        local files=() f
-        for f in src/*.cpp src/core/*.cpp src/net/*.cpp src/settings/*.cpp \
-                 src/platform/*.cpp src/tools/*.cpp src/tui/*.cpp; do
-            files+=("$f")
-        done
-        _atone() { os2_compile_one "$1" "$os2_atui_objs" -DATUI_HAVE_NETWORK; }
-        run_many "$JOBS" _atone "${files[@]}" || true
-    }
-    build_os2_pm
-}
 
 # --------------------------------------------------------------------
 #  OS/2 PM: the build.cmd pmdrv + pmlib + pmexe sequence.
@@ -396,13 +314,233 @@ target_os2pm() {
 target_os2() { os2_stage_compat && build_os2_tvision && build_os2_program; }
 
 # --------------------------------------------------------------------
+#  Windows (Win32 GUI): tools/bcc/bcc-run.sh gui-app translated.
+#
+#  The source set is BC5's gui-app set exactly -- the classic layer without
+#  geninc.cpp (a generator) and without hardwrvr.cpp (the console front;
+#  hardwwin.cpp is the front this image names), winui/ in, the program in,
+#  and no entry shim (the note inside target_win explains why Watcom needs
+#  neither c0w32 nor WinMain).  The flags mirror bcc-run's with three
+#  differences, each one a fact about Watcom rather than a preference:
+#
+#  * WINVER and _WIN32_WINNT are 0x0600, not the 0x0400 the BC5 build
+#    carries.  Watcom's headers answer the era defines by DECLARING LESS, and
+#    atui's MSVC-era code paths (job objects, GetFinalPathNameByHandle) are
+#    written for a toolchain whose headers have them; keeping 0x0400 would
+#    mean editing that code to say "and not Watcom" in five places to
+#    preserve a promise this image does not need to make.  What it costs is
+#    stated in the two source comments (run_command_tool.cpp,
+#    permissions.cpp): the OW image is Vista-and-up, the BC5 image stays era.
+#  * compat/ow/include replaces compat/bcc/include on the path and holds
+#    only the headers Watcom's own tree does not answer: <mutex>, <chrono>
+#    and <condition_variable> are "TODO" stubs in v2 (measured 2026-12-13:
+#    the files open, the namespace is empty), and dir.h/alloc.h are tvision's
+#    Borland requests that Watcom's RTL does not have.  The bodies are the
+#    proven ones -- Win32 semaphore locks from compat/bcc, tvision's own
+#    compat/borland -- reached by forwarder, one algorithm per platform.
+#    compat/bcc itself is NOT on the path: its <cstdio.h>-style names would
+#    capture extensionless includes exactly the way compat/os2/include/dir.h
+#    records, and Watcom has the real names.
+#  * -xs and -xr as on OS/2 (atui's own dynamic_cast in tui/), and no
+#    -D_CONSOLE: this is the windowed image.  Its entry is main(); the note
+#    inside target_win records why no winentry.c shim is needed and why
+#    adding one would break the link.
+#  * utfcpp runs in era mode here too (UTF_CPP_ERA_STD=1).  Not because v2
+#    lacks C++11 -- because its MODERN face answers E227 "overloaded
+#    function is ambiguous" from utfcpp's own append() overloads under wpp386
+#    (measured), and the era face is the one this repository tests.
+# --------------------------------------------------------------------
+NT_FLAGS="-bt=nt -5 -od -w3 -xs -xr
+    -D__WIN32__ -DWIN32 -DWINVER=0x0600 -D_WIN32_WINNT=0x0600
+    -DNOTASM -DUTF_CPP_ERA_STD=1 -DATUI_WINUI -DATUI_HAVE_WIN_DESKTOP=1"
+NT_INCLUDES="-i=compat/ow/include -i=src -i=tvision/include
+    -i=tvision/include/tvision -i=tvision/source/tvision
+    -i=utfcpp/source -i=$OWINC_NT -i=$OWINC_COMMON"
+
+win_objs="$OUT/win"
+
+win_compile_one() { # <source> <objdir> [extra flags]
+    local src="$1" objd="$2"; shift 2
+    # Directory-qualified names: src/tools/dialogs.cpp and
+    # tvision/source/winui/dialogs.cpp are two files and one basename, and
+    # a cache keyed on the basename would let whichever compiled last answer
+    # for both (bcc-run's gui-build carries the same guard for the same
+    # reason; here the prefix makes the collision impossible rather than
+    # diagnosed).
+    local obj="$objd/$(basename "$(dirname "$src")")_$(basename "${src%.*}").o"
+    mkdir -p "$objd" || return 1
+    local cc=wpp386 flags="$NT_FLAGS"
+    case "$src" in
+        *.c)
+            # The C front end has no use for -xs/-xr (no exceptions, no RTTI
+            # to leave out) and answers them not with "unknown option" but
+            # with E1139 "more than one file to compile" -- measured, one
+            # flag at a time, because nothing about that error suggests the
+            # cause.  A C compile takes the flags without the pair.
+            cc=wcc386
+            flags=${flags/-xs /}
+            # -xr sits at the end of a line in NT_FLAGS, so the pattern that
+            # matches -xs does not match it; drop the bare name and let the
+            # word-splitting take up any space left behind.
+            flags=${flags/-xr/}
+            ;;
+    esac
+    # shellcheck disable=SC2086
+    $cc $flags $NT_INCLUDES $VERSION_FLAG "$@" "$src" -fo="$obj" \
+        > "$obj.log" 2>&1
+    local rc=$?
+    if [ $rc -ne 0 ] || [ ! -f "$obj" ]; then
+        echo "FAIL $src"
+        grep -E "Error!" "$obj.log" | head -8
+        return 1
+    fi
+    return 0
+}
+
+target_win() {
+    mkdir -p "$win_objs" || return 1
+    # A header edit invalidates everything, blunt as the BC5 build's stamp:
+    # two descriptions of one cache is how a stale object reaches an image.
+    local sig="$NT_FLAGS $NT_INCLUDES $VERSION_FLAG"
+    if [ ! -f "$win_objs/.stamp" ] || [ "$(cat "$win_objs/.flags" 2>/dev/null)" != "$sig" ]; then
+        rm -f "$win_objs"/*.o
+        printf '%s' "$sig" > "$win_objs/.flags"
+    fi
+    local files=() f
+    for f in tvision/source/tvision/*.cpp; do
+        case "$f" in */geninc.cpp|*/hardwrvr.cpp) continue ;; esac
+        files+=("$f")
+    done
+    for f in tvision/source/winui/*.cpp; do files+=("$f"); done
+    files+=(src/main.cpp)
+    for d in core tui tools settings net; do
+        for f in src/$d/*.cpp; do files+=("$f"); done
+    done
+    # One backend per platform seam, the _win pair, marked the way the BC5
+    # build marks it (platform/screen.h's header describes the seam).
+    files+=(src/platform/screen.cpp src/platform/bmpout.cpp
+            src/platform/screen_win.cpp src/platform/appman.cpp
+            src/platform/appman_win.cpp)
+    # No tools/bcc/winentry.c here, and that is a measurement rather than an
+    # omission.  The BC5 image needs that shim because Borland's c0w32 calls
+    # WinMain and nothing else; Watcom's `system nt_win` startup does the
+    # opposite when it finds main and no WinMain: it builds a GUI-subsystem
+    # PE whose entry is the C startup, and the C startup parses the Windows
+    # command line into argv itself.  Measured under wine with a probe main:
+    # `argc.exe hello "two words"` -> argc=3, argv[2]="two words" (quoted
+    # argument intact), file PE32 executable (GUI).  Defining WinMain
+    # alongside main is what produces E2030 "multiple starting addresses"
+    # (both the window and the console CRT start get pulled), so the OW
+    # image simply does not define one -- which also means it loses the
+    # shim's log line, and gains nothing it did not need.
+    # One object per source: the names are basenames, so two source files
+    # called dialogs.cpp in different directories would land on one .o and
+    # the second compile would overwrite the first.  None do today; the
+    # guard is what bcc-run's gui-build grew for the same reason.
+    local seen=""
+    for f in "${files[@]}"; do
+        local o="$win_objs/$(basename "$(dirname "$f")")_$(basename "${f%.*}").o"
+        case " $seen " in *" $o "*) echo "two sources answer for $o: $f" >&2; return 1 ;; esac
+        seen="$seen $o"
+    done
+    echo "=== Windows GUI objects ==="
+    echo "  ${#files[@]} files, $JOBS at a time"
+    _wone() { win_compile_one "$1" "$win_objs" -DATUI_HAVE_NETWORK=1; }
+    run_many "$JOBS" _wone "${files[@]}" || return 1
+    # The one-front check, on the list rather than on faith: an image with
+    # both the console driver and the window driver is not a bug the linker
+    # resolves kindly (bcc-run's gui-build makes the same check).
+    local fronts
+    fronts=$(printf '%s\n' "${files[@]}" | grep -cE 'hardwrvr\.cpp|hardwwin\.cpp$')
+    [ "$fronts" = 1 ] || { echo "  $fronts hardware fronts in the list; want 1"; return 1; }
+    link_win
+}
+
+link_win() {
+    # The layer goes into an ARCHIVE and only the program plus its entry sit
+    # loose on the link line, exactly as the OS/2 link does.  It is not a
+    # size choice: loose, every tvision object's own undefineds are the
+    # linker's problem, and the classic layer's file browsers call Borland's
+    # fnsplit/fnmerge/findfirst (tvision's compat/borland/dir.h declares them,
+    # OW's RTL does not have them, BC5's did), which is eight E204 lines over
+    # code no atui screen reaches.  In a library the members are pulled on
+    # demand and never pulled -- the same lazy set the OS/2 image ships.
+    echo "=== archive the layer (tvisionnt.lib) ==="
+    rm -f "$win_objs/tvisionnt.lib"
+    local tvobjs=() f
+    for f in "$win_objs"/tvision_*.o "$win_objs"/winui_*.o; do tvobjs+=("+$f"); done
+    wlib -q -n "$win_objs/tvisionnt.lib" "${tvobjs[@]}" \
+        > "$win_objs/wlib.log" 2>&1 || { echo "  wlib failed"; tail -3 "$win_objs/wlib.log"; return 1; }
+    echo "  ${#tvobjs[@]} layer objects, $(stat -c %s "$win_objs/tvisionnt.lib") bytes"
+    echo "=== link (system nt_win) ==="
+    local rsp="$win_objs/link.rsp"
+    {
+        echo "system nt_win"
+        echo "name $win_objs/atui.exe"
+        echo "op m"
+        echo "option stack=256k"
+        local f
+        for f in "$win_objs"/*.o; do
+            case "$f" in */tvision_*.o|*/winui_*.o) continue ;; esac
+            echo "file $f"
+        done
+        echo "library $win_objs/tvisionnt.lib"
+        # Full paths (ow-env.sh leaves LIB unset; see the os2 link).
+        local l
+        for l in uuid.lib comctl32.lib comdlg32.lib gdi32.lib shell32.lib ws2_32.lib user32.lib advapi32.lib; do
+            echo "library $WATCOM/lib386/nt/$l"
+        done
+    } > "$rsp"
+    wlink @"$rsp" > "$win_objs/link.log" 2>&1
+    local rc=$?
+    grep -vE "^Open Watcom|^Copyright|^Portions|^Source code|^See https" "$win_objs/link.log" | tail -8
+    if [ $rc -ne 0 ] || [ ! -f "$win_objs/atui.exe" ]; then
+        echo "LINK FAILED"; return 1
+    fi
+    # The dialog templates go in AFTER the link (a .res is not an object to
+    # wlink -- E3146; the README's §6 records the bind-after-link route, and
+    # this is the same dialogs.rc, unchanged, that brcc32 compiles for BC5).
+    # -bt=nt is load-bearing twice over: without it wrc compiles the OS/2
+    # dialect (the "autoradiobutton ... only valid for Win32" warnings are it
+    # misparsing the file's own guards) and then refuses its own output --
+    # "E110: Trying to add a Win16 or OS/2 RES file to a Win32 executable".
+    ( cd tvision/source/winui && wrc -bt=nt \
+        -i=../../../tvision/include -i=../../../tvision/include/tvision \
+        -i="$OWINC_NT" -i=. dialogs.rc "$win_objs/atui.exe" ) \
+        > "$win_objs/wrc.log" 2>&1 \
+        || { echo "  wrc failed"; tail -5 "$win_objs/wrc.log"; return 1; }
+    file "$win_objs/atui.exe"
+    # The same check bcc-run makes: the dialog caption is UTF-16 text in the
+    # resource, so its presence says the resource table is really there.
+    local cap
+    cap=$(strings -el "$win_objs/atui.exe" 2>/dev/null | grep -c "atui - Switch model" || true)
+    echo "  image: $win_objs/atui.exe (resource caption hits: $cap)"
+}
+
+# The three Linux configurations the gates keep, so that `all` is every
+# platform this program builds on and not three images plus a promise.
+target_linux() { mkdir -p "$OUT" || return 1
+    local cfg
+    for cfg in build build-nothreads build-off; do
+        echo "=== linux: $cfg ==="
+        cmake --build "$ROOT/$cfg" > "$OUT/linux-$cfg.log" 2>&1 \
+            || { echo "  build failed (log: $OUT/linux-$cfg.log)"; tail -5 "$OUT/linux-$cfg.log"; return 1; }
+        ( cd "$ROOT/$cfg" && ctest ) > "$OUT/linux-$cfg-test.log" 2>&1 \
+            || { echo "  ctest failed (log: $OUT/linux-$cfg-test.log)"; tail -5 "$OUT/linux-$cfg-test.log"; return 1; }
+    done
+    echo "  linux: three configurations, ctest green"
+}
+
+# --------------------------------------------------------------------
 #  main
 # --------------------------------------------------------------------
 case "${1:-all}" in
     os2)   target_os2 ;;
     os2pm) os2_stage_compat && target_os2pm ;;
-    os2pm) os2_stage_compat && target_os2pm ;;
+    win)   target_win ;;
+    all)   target_os2 && os2_stage_compat && target_os2pm && target_win \
+               && target_linux ;;
     one)   shift; os2_stage_compat; mkdir -p "$OUT/os2/one"; os2_compile_one "$1" "$OUT/os2/one" -DATUI_HAVE_NETWORK ;;
-    clean) rm -rf "${OUT:?}/os2" ;;
-    *)     echo "unknown target '$1' (os2 | all | one <file> | clean)" >&2; exit 2 ;;
+    clean) rm -rf "$OUT/os2" "$OUT/win" ;;
+    *)     echo "unknown target '$1' (os2 | os2pm | win | all | one <file> | clean)" >&2; exit 2 ;;
 esac

@@ -1,0 +1,29 @@
+/* mutex -- <mutex> for the Open Watcom Windows build.
+
+   Open Watcom v2 ships a <mutex> that is a declared-intent stub: the file
+   opens, says `namespace std { /* TODO: Implement me! *\/ }`, and std::mutex
+   is not in it (measured 2026-12-13 against the v2 rel tree; the same is true
+   of <chrono> and of <condition_variable> -- the last not even under its full
+   name, v2 carries an 8.3 `conditio` stub instead).  atui asks for all three,
+   eight files for the mutex alone.
+
+   The body is the Windows one this repository already proved -- compat/bcc's,
+   over a Win32 counting semaphore, with the recursive-mutex and CRITICAL_SECTION
+   alternatives measured and written down there.  This file only redirects to
+   it under the name Watcom opens: BC5 needed the 8.3 names (conditio.h) and
+   Watcom needs the long extensionless ones, so the names differ and the
+   algorithm does not.  A quoted include resolves relative to this file, and
+   Watcom keeps that rule (measured; compat/os2/include/dir.h records the same
+   experiment on the OS/2 side).
+
+   Why a forwarder rather than a copy: two descriptions of one lock is how one
+   of them stops being true.  The deviations in the Win32 shape -- a second
+   lock() by the owner hangs, there is no recursive_mutex -- belong to the
+   platform body, and a build that reached a copied variant should not be able
+   to differ from the BC5 build about them in silence.
+*/
+
+#ifndef ATUI_OW_COMPAT_MUTEX
+#define ATUI_OW_COMPAT_MUTEX
+#include "../../bcc/include/mutex.h"
+#endif
