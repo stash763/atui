@@ -8,7 +8,7 @@
 #include "platform/screen.h"
 
 #if !defined( ATUI_HAVE_X11 ) && !defined( ATUI_HAVE_MAC_CAPTURE ) \
-    && !defined( ATUI_HAVE_OS2_PM )
+    && !defined( ATUI_HAVE_OS2_PM ) && !defined( ATUI_HAVE_WIN_DESKTOP )
 
 namespace atui {
 namespace platform {

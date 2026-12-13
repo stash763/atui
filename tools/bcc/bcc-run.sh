@@ -186,8 +186,10 @@ case "${1:-}" in
     base=$(basename "$f" .cpp)
     ( cd "$OUT" && $WINE "$BCC32" -e"$base.exe" $COPTS "$(wpath "$f")" > cur.log 2>&1 ); rc=$?
     noise < "$OUT/cur.log"
+    # "./" because a native run has bash's rule that the current directory is
+    # not on PATH; under wine the slash prefix reads the same either way.
     if [ "$rc" = 0 ] && [ -f "$OUT/$base.exe" ]; then
-        ( cd "$OUT" && $WINE "$base.exe" 2>&1 )
+        ( cd "$OUT" && $WINE "./$base.exe" 2>&1 )
     fi
     exit $rc
     ;;
@@ -219,7 +221,7 @@ case "${1:-}" in
         exit 1
     fi
     echo "linked $OUT/$base.exe ($(wc -c < "$OUT/$base.exe") bytes)"
-    ( cd "$OUT" && timeout "${GUI_PROBE_SECONDS:-8}" $WINE "$base.exe" >/dev/null 2>&1 )
+    ( cd "$OUT" && timeout "${GUI_PROBE_SECONDS:-8}" $WINE "./$base.exe" >/dev/null 2>&1 )
     echo "--- $base.log:"
     if [ -f "$OUT/$base.log" ]; then
         tr -d '\r' < "$OUT/$base.log"
@@ -344,12 +346,15 @@ case "${1:-}" in
     export BCC_GUI_OUT=${BCC_GUI_OUT:-$OUT/appo}
     export BCC_EXE_NAME=${BCC_EXE_NAME:-atui}
     export BCC_CRT=${BCC_CRT:-cw32mt.lib}
-    # The program plus exactly one backend for each of the two platform seams
-    # (screen.h's capture and appman.h's hands): the _none ones, because there is no
-    # Windows backend for either yet and screen_none.cpp is what answers when no
-    # ATUI_HAVE_* is defined.  The other backends compile to nothing on this target,
-    # and leaving them out of the list is cheaper than trusting that.
-    export BCC_EXTRA_SRCS=${BCC_EXTRA_SRCS:-'src/main.cpp src/core/*.cpp src/tui/*.cpp src/tools/*.cpp src/settings/*.cpp src/net/*.cpp src/platform/screen.cpp src/platform/bmpout.cpp src/platform/screen_none.cpp src/platform/appman.cpp src/platform/appman_none.cpp'}
+    # The program plus exactly one backend for each of the two platform
+    # seams (screen.h's capture and appman.h's hands): the _win ones,
+    # marked by ATUI_HAVE_WIN_DESKTOP so the _none files compile away and
+    # exactly one answers -- the arrangement platform/screen.h's header
+    # describes.  (The mark is in BCC_FLAGS, which is part of the object
+    # cache's signature, so switching backends cannot be answered by a
+    # stale object.)
+    export BCC_EXTRA_SRCS=${BCC_EXTRA_SRCS:-'src/main.cpp src/core/*.cpp src/tui/*.cpp src/tools/*.cpp src/settings/*.cpp src/net/*.cpp src/platform/screen.cpp src/platform/bmpout.cpp src/platform/screen_win.cpp src/platform/appman.cpp src/platform/appman_win.cpp'}
+    export BCC_FLAGS="${BCC_FLAGS:-} -DATUI_HAVE_WIN_DESKTOP=1"
     if [ "$BCC_NET" = 1 ]; then
         # Ask for the socket library by the only name this installation has --
         # C:\BC5\LIB holds ws2_32.lib and mswsock.lib and no wsock32.lib -- and

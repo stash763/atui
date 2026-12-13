@@ -7,7 +7,7 @@
 // this file's silence when someone builds it.
 #include "platform/appman.h"
 
-#if !defined( ATUI_HAVE_OS2_PM )
+#if !defined( ATUI_HAVE_OS2_PM ) && !defined( ATUI_HAVE_WIN_DESKTOP )
 
 #if defined( __OS2__ )
 #define INCL_DOSPROCESS

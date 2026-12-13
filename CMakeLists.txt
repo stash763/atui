@@ -105,13 +105,16 @@ set(ATUI_SOURCES
     "${ATUI_SRC_DIR}/platform/screen_x11.cpp"
     "${ATUI_SRC_DIR}/platform/screen_mac.cpp"
     "${ATUI_SRC_DIR}/platform/screen_os2.cpp"
+    "${ATUI_SRC_DIR}/platform/screen_win.cpp"
     "${ATUI_SRC_DIR}/platform/screen_none.cpp"
     # The hands seam (platform/appman.h): same one-backend-per-platform
     # arrangement, same definitions gating it -- ATUI_HAVE_OS2_PM is what
-    # build.cmd's PM splice passes; everywhere else appman_none.cpp is
-    # the answer and the hand tools are never registered.
+    # build.cmd's PM splice passes, ATUI_HAVE_WIN_DESKTOP what the Windows
+    # builds pass; everywhere else appman_none.cpp is the answer and the
+    # hand tools are never registered.
     "${ATUI_SRC_DIR}/platform/appman.cpp"
     "${ATUI_SRC_DIR}/platform/appman_os2.cpp"
+    "${ATUI_SRC_DIR}/platform/appman_win.cpp"
     "${ATUI_SRC_DIR}/platform/appman_none.cpp"
     "${ATUI_SRC_DIR}/tools/screenshot_tool.cpp"
     "${ATUI_SRC_DIR}/tools/windows_tool.cpp"
@@ -251,6 +254,12 @@ endif()
 option(ATUI_X11 "Native X11 screen capture and window listing" ON)
 if(APPLE)
     target_compile_definitions(atui PRIVATE ATUI_HAVE_MAC_CAPTURE=1)
+elseif(WIN32)
+    # Windows gets its GDI backend unconditionally: the capture and the
+    # hands are one <windows.h> each, with no library to find, and every
+    # Windows this port meets has a desktop by the time atui runs.  The
+    # era image carries the same mark from tools/bcc/bcc-run.sh gui-app.
+    target_compile_definitions(atui PRIVATE ATUI_HAVE_WIN_DESKTOP=1)
 elseif(ATUI_X11 AND UNIX AND NOT CMAKE_SYSTEM_NAME STREQUAL "OS2")
     find_package(X11)
     if(X11_FOUND)
