@@ -1,5 +1,6 @@
 #include "tui/ascii_fold.h"
 
+#include <stddef.h>   // size_t, without leaning on <string> for it
 #include <cstdlib>
 
 namespace atui {

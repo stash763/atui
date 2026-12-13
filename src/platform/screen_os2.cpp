@@ -59,6 +59,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <stddef.h>      // size_t, without leaning on <vector> for it
 #include <vector>
 
 namespace atui {

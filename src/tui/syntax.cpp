@@ -3,6 +3,7 @@
 
 #include "core/strutil.h"
 
+#include <stddef.h>   // size_t, without leaning on <string> for it
 #include <cctype>
 #include <cstring>
 

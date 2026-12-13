@@ -1,6 +1,7 @@
 // Implementation of the BMP writer and header reader. See bmpout.h.
 #include "platform/bmpout.h"
 
+#include <stddef.h>   // size_t, without leaning on <vector> for it
 #include <cstdio>
 #include <cstring>
 #include <vector>

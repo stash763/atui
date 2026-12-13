@@ -1574,7 +1574,12 @@ void rotateIfNeeded( const std::string &path )
     // core/paths.cpp records: MSVC spells the type and the call _stat, Borland
     // 5.02 hides those names behind __MSC and gives struct stat (measured), and
     // everything else has the POSIX spelling.
-#if defined(_WIN32) && !defined(__BORLANDC__)
+#if defined(_WIN32) && !defined(__BORLANDC__) && !defined( __WATCOMC__ )
+// Watcom stands with Borland on these: the else-branch below is the
+// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
+// halves are not the ones these calls were written against (measured
+// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
+// even compile there).
     struct _stat st;
     if( ::_stat( path.c_str(), &st ) != 0 ) return;
 #else

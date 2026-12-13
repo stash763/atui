@@ -9,6 +9,7 @@
 #ifndef ATUI_TUI_WRAP_H
 #define ATUI_TUI_WRAP_H
 
+#include <stddef.h>   // std::size_t for the offsets vector, without leaning on <string>
 #include <string>
 #include <vector>
 

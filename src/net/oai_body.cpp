@@ -4,6 +4,8 @@
 #include "json_extract.h"      // jsonEscape, ToolCallFrag
 #include "core/strutil.h"      // toString: Watcom has no std::to_string
 
+#include <stddef.h>            // size_t, without leaning on <vector> for it
+
 namespace atui {
 namespace net {
 

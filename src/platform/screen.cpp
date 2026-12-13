@@ -6,6 +6,7 @@
 #include "tui/ascii_fold.h"
 #include "core/strutil.h"      // clearAll, eraseFrom, eraseAt: Borland has no clear()
 
+#include <stddef.h>   // size_t, without leaning on <string> for it
 #include <cstdio>
 #include <cstring>
 

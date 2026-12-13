@@ -9,6 +9,7 @@
 
 #include "core/cells.h"
 
+#include <stddef.h>   // size_t for width(), without leaning on <string> for it
 #include <string>
 #include <vector>
 
