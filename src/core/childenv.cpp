@@ -17,12 +17,21 @@
 // dll linkage") appeared here on MSVC 19.16: the macro turned the declaration
 // into one for the function, without its _CRTIMP linkage.  Same reasoning the
 // OS/2 branch below records -- redeclare only where the header does not.
-#if !defined(_MSC_VER)
+#if !defined(_MSC_VER) && !defined(__WATCOMC__)
 // extern "C": the C library's environment block is a C object, and a bare
 // `extern char **_environ;` in a C++ translation unit is a C++ one.
 extern "C" { extern char **_environ; }
 #endif
+#if defined(__WATCOMC__)
+// Watcom names the block `environ` and has no `_environ` at all (measured
+// 2026-12-13: neither stdlib.h nor process.h of the v2 tree carries the
+// MSVC alias); its <stdlib.h> declares the POSIX name, which is what the
+// OS/2 branch below records for the same compiler.  Declared by the header,
+// so used and not redeclared -- same rule as the MSVC macro above.
+#define ATUI_ENV_BLOCK  environ
+#else
 #define ATUI_ENV_BLOCK  _environ
+#endif
 // Windows and DOS copy the string handed to _putenv, so a temporary std::string is
 // safe; removing a variable is the same call with an empty value.
 #if defined(__BORLANDC__)

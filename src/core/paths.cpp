@@ -187,11 +187,13 @@ std::string installDir()
 bool isDirectory( const std::string &path )
 {
 #if defined(_WIN32) && !defined(__BORLANDC__) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+// The one MSVC shape Watcom genuinely does not have, here and at
+// permissions.cpp's rotation check: v2's <sys/stat.h> declares
+// `_stat( const char *, struct stat * )` while struct _stat is a separate
+// type, so the MSVC pairing below is E473 under wpp386 (measured
+// 2026-12-13).  The other MSVC names this file uses -- _chdir, _getcwd,
+// _commit, _fileno -- all exist in Watcom with the same shape, so every
+// other _WIN32 site in this file stays open to it.
     struct _stat st;
     if( ::_stat( path.c_str(), &st ) != 0 ) return false;
     return ( st.st_mode & _S_IFDIR ) != 0;
@@ -237,12 +239,7 @@ bool isWritableFile( const std::string &path )
 bool setWorkingDirectory( const std::string &path )
 {
     if( path.empty() ) return false;
-#if defined( _WIN32 ) && !defined( __BORLANDC__ ) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+#if defined( _WIN32 ) && !defined( __BORLANDC__ )
     return ::_chdir( path.c_str() ) == 0;
 #else
     // POSIX, Watcom, and Borland, whose <direct.h> has chdir and no _chdir.
@@ -258,12 +255,7 @@ std::string absolutePath( const std::string &path )
     if( path.size() > 1 && path[1] == ':' ) return path;   // "C:\dir\file"
 #endif
     char buf[ 512 ];
-#if defined( _WIN32 ) && !defined( __BORLANDC__ ) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+#if defined( _WIN32 ) && !defined( __BORLANDC__ )
     if( !_getcwd( buf, sizeof buf ) ) return path;
 #else
     // OS/2 lands here too: Watcom's <direct.h> declares getcwd( char *, size_t ),
@@ -302,12 +294,7 @@ long fileSize( const std::string &path )
 
 bool canFlushToDisk()
 {
-#if defined( _WIN32 ) && !defined( __BORLANDC__ ) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+#if defined( _WIN32 ) && !defined( __BORLANDC__ )
     return true;                        // _commit()
 #elif defined(__unix__) || defined(__APPLE__)
     return true;                        // fsync()
@@ -329,12 +316,7 @@ void flushToDisk( std::FILE *file )
     // operating system was given. Ignored results are deliberate - there is no
     // action for a failure here, and `fclose` reports what matters about the file.
     (void) std::fflush( file );
-#if defined( _WIN32 ) && !defined( __BORLANDC__ ) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+#if defined( _WIN32 ) && !defined( __BORLANDC__ )
     (void) _commit( _fileno( file ) );
 #elif defined(__unix__) || defined(__APPLE__)
     (void) ::fsync( ::fileno( file ) );

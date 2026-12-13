@@ -204,6 +204,11 @@ bool finalPathOf( const std::string &path, std::string &out )
     // to the normalised path, which is what happens on every Windows that cannot
     // answer, and the limit it implies -- a junction on the way to the project is
     // not seen through -- is the pre-Vista reality, not a hole in this file.
+    //
+    // Open Watcom takes the branch below: v2 names the call behind
+    // `_WIN32_WINNT >= 0x0600`, and the OW build passes that WINVER, which is
+    // the image promising Vista and up in exchange for real reparse resolution
+    // (see the matching note on run_command_tool.cpp's job-object branch).
     (void) path;
     (void) out;
     return false;
@@ -1575,11 +1580,8 @@ void rotateIfNeeded( const std::string &path )
     // 5.02 hides those names behind __MSC and gives struct stat (measured), and
     // everything else has the POSIX spelling.
 #if defined(_WIN32) && !defined(__BORLANDC__) && !defined( __WATCOMC__ )
-// Watcom stands with Borland on these: the else-branch below is the
-// POSIX spelling Watcom's own headers use, and v2's MSVC-compatibility
-// halves are not the ones these calls were written against (measured
-// 2026-12-13: Watcom _stat takes struct stat, so this branch does not
-// even compile there).
+// Same shape as core/paths.cpp isDirectory: Watcom's _stat takes
+// struct stat *, so struct _stat is E473 there (measured 2026-12-13).
     struct _stat st;
     if( ::_stat( path.c_str(), &st ) != 0 ) return;
 #else

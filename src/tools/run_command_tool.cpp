@@ -422,6 +422,15 @@ ChildResult runCaptured( const std::string &shellCmd,
     // box where atui itself is in a job that forbids nesting -- so the era build
     // takes the fallback path that was written for that, and says so here rather
     // than in a test that would only be able to report it as a failure.
+    //
+    // Open Watcom takes the branch below instead, and this is the one place the
+    // two Windows images differ by promise rather than by toolchain: the OW
+    // build passes _WIN32_WINNT=0x0600 (v2 names the job API behind
+    // `#if (_WIN32_WINNT >= 0x0500)`, winbase.h:2663, measured 2026-12-13), so
+    // its image imports the job functions statically and will not load on a
+    // Windows that lacks them.  That is what the branch was written for --
+    // Watcom here is the modern toolchain case, same as MSVC -- but it is a
+    // fact about the image, not an accident of the headers.
     const HANDLE job = 0;
     const bool inJob = false;
 #else

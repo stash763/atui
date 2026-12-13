@@ -267,10 +267,17 @@ BOOL CALLBACK childProc( HWND hwnd, LPARAM lp )
 void appendChildren( HWND hwnd, std::vector<WindowInfo> &into )
 {
     ChildCtx ctx = { &into, 0 };
+#if defined( __WATCOMC__ )
+    // Watcom's winuser.h declares the callback as a typed WNDENUMPROC, so
+    // childProc passes directly and the era cast below is an argument
+    // mismatch (E473, measured 2026-12-13).
+    EnumChildWindows( hwnd, childProc, (LPARAM)&ctx );
+#else
     // BC5's winuser.h declares the callback with an empty parameter
     // list (K&R era), so the conversion has to be said out loud.  The
     // probe measured the pattern; every EnumWindows call needs it.
     EnumChildWindows( hwnd, (BOOL (CALLBACK *)())childProc, (LPARAM)&ctx );
+#endif
 }
 
 struct EnumCtx
@@ -415,7 +422,11 @@ bool listWindows( std::vector<WindowInfo> &out, bool children )
 {
     core::clearAll( out );
     EnumCtx ctx = { &out, children };
+#if defined( __WATCOMC__ )
+    if( !EnumWindows( enumProc, (LPARAM)&ctx ) )
+#else
     if( !EnumWindows( (BOOL (CALLBACK *)())enumProc, (LPARAM)&ctx ) )
+#endif
         return false;   // the enumeration itself failed; the list so
                         // far is not an answer either
     return true;
