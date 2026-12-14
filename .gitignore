@@ -25,6 +25,8 @@ atui.exe
 
 # host-side tooling (tools/atui-remote is Python; nothing shipped depends on it)
 __pycache__/
+# the interpreter tools/pty/pass.sh wants pyte in (README says to make it here)
+tools/pty/.venv/
 # what the target holds, and its last build log -- both machine-local caches
 .atui-sync.json
 .atui-build.log

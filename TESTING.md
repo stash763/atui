@@ -8661,6 +8661,11 @@ Gates: self-test 230 pass, 0 fail; BC5 era sweep 248 of 248 compile clean -- the
 tvision count included, which is the check that the vendored changes are still
 BC5 sources; gate98 unchanged at 139 diagnostics in 12 files; the three Linux
 configurations build with ctest green; `tools/ow/build.sh all` still gives the
-OS/2, OS/2 PM and Windows images. The scripted model server and the pty driver
-used here were throwaways under /tmp, and both were left dead; no box was
-touched in this section.
+OS/2, OS/2 PM and Windows images.
+
+The instrument is in the tree now rather than in a /tmp: `tools/pty/pass.sh`
+re-runs every measurement in this section against `tools/pty/model.py`, a
+deterministic tool call and answer, and leaves the grids in
+`/tmp/atui-pty-pass/` -- 102 seconds, one command, no model, no key, no network.
+Re-running it after writing this section is what found that a driver which
+produced seven empty grids could still exit 0.
