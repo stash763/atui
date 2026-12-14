@@ -125,6 +125,18 @@ os2_compile_one() { # <source> <objdir> [extra flags]
     local src="$1" objd="$2"; shift 2
     local obj="$objd/$(basename "${src%.*}").o"
     mkdir -p "$objd" || return 1
+    # Take the cached object away BEFORE compiling, so a failure leaves a hole
+    # the caller's object count can see.  Without this line a compile that fails
+    # is answered by the object from the last successful build and reported as a
+    # success: measured, because the OS/2 build of a widened guard in
+    # source/tvision/hardwrvr.cpp produced 21 errors and `build.sh all` still
+    # exited 0 with four images, on top of an object left over from the last
+    # build in which the file did compile (hardwrvr.o 21:51, its neighbours
+    # 01:02 -- the archive never noticed).  The stamp above invalidates the cache
+    # when flags change; nothing here invalidated it when a source stopped
+    # compiling, and "the flags are the same" is exactly what a source-side break
+    # looks like.
+    rm -f "$obj"
     local inc="${OS2_INCLUDES//OS2COMPAT/$OS2_COMPAT}"; inc="${inc//OS2API/$OWINC_OS2}"
     # shellcheck disable=SC2086
     wpp386 $OS2_FLAGS $inc $VERSION_FLAG "$@" "$src" -fo="$obj" \
@@ -197,9 +209,14 @@ build_os2_tvision() {
         > "$os2_tvision_objs/wlib.log" 2>&1 || {
         echo "  wlib failed"; tail -5 "$os2_tvision_objs/wlib.log"; return 1; }
     local members
-    # `wlib -l` lists symbols with their source file, not member records;
-    # the module names in the library itself are what count here.
-    members=$(strings -a "$os2_tvision_objs/tvision.lib" | grep -oE "[A-Za-z0-9_]+\.o" | sort -u | wc -l)
+    # Count the archived members by the paths the objects carry, because nothing
+    # else says them plainly: `wlib -l` prints its banner to stdout and writes the
+    # listing into a `<library>.lst` in whatever directory it was run from
+    # (measured, which is also how a 400 KB tvision.lst turned up in the source
+    # root), and the names inside the library are the SOURCE files and not `.o`
+    # names -- which is why this line used to report "0 modules" for a library that
+    # linked, a wrong number being worse than no number.
+    members=$(strings -a "$os2_tvision_objs/tvision.lib" | grep -oE "/[A-Za-z0-9_./-]+\.cpp" | sort -u | wc -l)
     echo "  tvision.lib: $members modules, $(stat -c %s "$os2_tvision_objs/tvision.lib") bytes"
 }
 
@@ -281,10 +298,20 @@ build_os2_pm() {
     wlib -q "$os2_pm_objs/tvisionpm.lib" -hardwvos2 \
         +"$os2_pm_objs/hardwspm.o" +"$os2_pm_objs/pmdlg.o" \
         > "$os2_pm_objs/wlibpm.log" 2>&1 || { echo "  splice failed"; tail -3 "$os2_pm_objs/wlibpm.log"; return 1; }
-    # Verify like the box: exactly one driver object inside, never both.
-    local drv
-    drv=$(strings -a "$os2_pm_objs/tvisionpm.lib" | grep -coE "hardwv?spm|hardwvos2" || true)
-    echo "  tvisionpm.lib spliced (driver-name lines: $drv; 2 hardwspm + 0 hardwvos2 expected)"
+    # Verify like the box: exactly one driver object inside, never both.  Counted
+    # per name rather than as one total, because the total could not tell a good
+    # splice from a silent failure to remove the console driver: measured, the
+    # spliced library carries 3 lines naming hardwspm (two debug paths and the
+    # object's own name record) and 0 naming hardwvos2, and the old line printed
+    # "3 ... 2 expected" and left the reading to whoever was watching.
+    local spm vos2
+    spm=$(strings -a "$os2_pm_objs/tvisionpm.lib" | grep -c "hardwspm" || true)
+    vos2=$(strings -a "$os2_pm_objs/tvisionpm.lib" | grep -c "hardwvos2" || true)
+    echo "  tvisionpm.lib spliced (hardwspm name lines: $spm, hardwvos2: $vos2; want one driver, so 0 for hardwvos2)"
+    if [ "$vos2" -ne 0 ]; then
+        echo "  both console drivers in one library: the splice did not take"
+        return 1
+    fi
     echo "=== link PM image (system os2v2_pm) ==="
     local rsp="$os2_pm_objs/linkpm.rsp"
     {
@@ -413,6 +440,9 @@ win_compile_one() { # <source> <objdir> [extra flags]
     # diagnosed).
     local obj="$objd/$(basename "$(dirname "$src")")_$(basename "${src%.*}").o"
     mkdir -p "$objd" || return 1
+    # Same reason as in os2_compile_one, and the same incident: a failure has to
+    # leave a hole, or the object count answers for the compiler.
+    rm -f "$obj"
     local cc=wpp386 flags="${NT_ACTIVE:-$NT_FLAGS}"
     # ${NT_ACTIVE:-...}: a target that needs the other front's marks sets NT_ACTIVE
     # in its own scope (bash dynamic scope, and both targets are functions), because
