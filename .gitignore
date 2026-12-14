@@ -6,6 +6,9 @@ build-off/
 # "<repo>-build"; these are for the in-tree names someone types by hand.
 build-win/
 build-msvc/
+# the images tools/ow/build.sh stages for a run (the object cache stays in
+# ${OW_OUT:-/tmp/owobj}); see the header of that script
+build-ow/
 cmake/
 *.o
 *.a

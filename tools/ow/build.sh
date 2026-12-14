@@ -7,12 +7,18 @@
 #  from source (see ~/tools/ow-README.md on the host) runs here as
 #  `wpp386 -bt=os2` / `-bt=nt` and emits LX and PE32 images directly.
 #
-#      tools/ow/build.sh os2          console image  -> $OUT/atui.exe  (LX)
-#      tools/ow/build.sh os2pm        PM image       -> $OUT/atuiw.exe (LX+RES)
-#      tools/ow/build.sh win          Win32 GUI      -> $OUT/atui.exe   (PE32)
+#      tools/ow/build.sh os2          console image  (LX)
+#      tools/ow/build.sh os2pm        PM image       (LX + resources)
+#      tools/ow/build.sh win          Win32 GUI      (PE32)
 #      tools/ow/build.sh all          linux (cmake) + every cross image
 #      tools/ow/build.sh one src/tui/app.cpp     one file, os2 flags, stop
-#      tools/ow/build.sh clean        drop the object cache
+#      tools/ow/build.sh clean        drop the object cache and the staged images
+#
+#  Where the result is: each finished image is staged in the tree at
+#  `build-ow/<target>/atui.exe` -- gitignored, and alongside `build/`,
+#  `build-off/` and the other in-tree configuration names, because an image
+#  nobody can find is an image nobody runs.  The object cache it was linked
+#  from stays out of the tree, under ${OW_OUT:-/tmp/owobj}.
 #
 #  What it mirrors, and what it deliberately does not:
 #
@@ -57,6 +63,22 @@ command -v wpp386 >/dev/null || { echo "wpp386 not on PATH after $OWENV" >&2; ex
 
 OUT="${OW_OUT:-/tmp/owobj}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+
+# Where a finished image goes so that it can be found: the object cache wants to
+# live out of the tree (it is per-target, it is big, and its signature files are
+# machine-local), but the image is the reason for the build and `/tmp` is not
+# where anybody looks.  Staged images land in the tree, gitignored, next to the
+# other configuration names.
+STAGE="${OW_STAGE:-$ROOT/build-ow}"
+stage_image() {
+    # stage_image <target-name> <the exe that just linked>
+    local name=$1 src=$2
+    mkdir -p "$STAGE/$name" || return 1
+    # cp rather than mv: the cache keeps its copy, so a `clean` of the staging
+    # directory costs nothing and a rebuild that relinks still overwrites.
+    cp -f "$src" "$STAGE/$name/atui.exe" || return 1
+    echo "  staged: $STAGE/$name/atui.exe  sha256 $(sha256sum "$STAGE/$name/atui.exe" | cut -c1-16)"
+}
 
 # Same convention as every other port: the version says who built it.
 VERSION_FLAG='-DATUI_VERSION="0.0.0-ow"'
@@ -225,6 +247,7 @@ link_os2_console() {
     fi
     file "$os2_atui_objs/atui.exe"
     echo "  image: $os2_atui_objs/atui.exe"
+    stage_image os2 "$os2_atui_objs/atui.exe"
 }
 
 
@@ -296,6 +319,7 @@ build_os2_pm() {
     rm -f tools/os2/atuipm.res
     file "$os2_pm_objs/atui.exe"
     echo "  image: $os2_pm_objs/atui.exe (resources: $(~/tools/2ine/lx_dump "$os2_pm_objs/atui.exe" 2>/dev/null | grep -m1 'resource table entries' || echo unknown))"
+    stage_image os2pm "$os2_pm_objs/atui.exe"
 }
 
 target_os2pm() {
@@ -520,6 +544,7 @@ link_win() {
     local cap
     cap=$(strings -el "$win_objs/atui.exe" 2>/dev/null | grep -c "atui - Switch model" || true)
     echo "  image: $win_objs/atui.exe (resource caption hits: $cap)"
+    stage_image win "$win_objs/atui.exe"
 }
 
 # The three Linux configurations the gates keep, so that `all` is every
@@ -546,6 +571,6 @@ case "${1:-all}" in
     all)   target_os2 && os2_stage_compat && target_os2pm && target_win \
                && target_linux ;;
     one)   shift; os2_stage_compat; mkdir -p "$OUT/os2/one"; os2_compile_one "$1" "$OUT/os2/one" -DATUI_HAVE_NETWORK ;;
-    clean) rm -rf "$OUT/os2" "$OUT/win" ;;
+    clean) rm -rf "$OUT/os2" "$OUT/win" "$STAGE" ;;
     *)     echo "unknown target '$1' (os2 | os2pm | win | all | one <file> | clean)" >&2; exit 2 ;;
 esac
