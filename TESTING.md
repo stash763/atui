@@ -8669,3 +8669,150 @@ deterministic tool call and answer, and leaves the grids in
 `/tmp/atui-pty-pass/` -- 102 seconds, one command, no model, no key, no network.
 Re-running it after writing this section is what found that a driver which
 produced seven empty grids could still exit 0.
+
+## 2026-12-14 -- the era compilers get a Windows console, and one of them was throwing the text away
+
+`tools/ow/build.sh` built an OS/2 console image, an OS/2 PM image and a Windows GUI
+image, and the front most Windows users of a terminal client actually run -- a
+console -- was not among them. It is now: `tools/ow/build.sh wincon`, a PE32
+character-mode image, 1,891,328 bytes, staged at `build-ow/wincon/atui.exe` with the
+others. Built by `wpp386 -bt=nt` on this Linux box with no wine in the build path;
+wine only ever runs the result, and every Windows-front measurement below is
+therefore a measurement of the program's own console calls on wine's console
+implementation, which is a check and not the box.
+
+The instrument is the one from 2026-12-13. A console program in a pty is the same
+instrument whatever made the console, so `tools/pty/pass.sh` grew `FRONT=wincon`:
+the same walks, the same scripted model, the same grids, now also against the
+Windows front and written to `/tmp/atui-pty-pass-wincon/`. Five of the seven walks
+run there; both exclusions are measurements and they are at the end of this section.
+`drive.py` grew `--args`, because the program in the pty is `wine` with an image
+behind it. That the grids from the two fronts come from the same commit is what
+makes reading them against each other mean anything.
+
+**An Open Watcom Windows console image builds, and it is the classic driver or nothing**
+(tvision `54b31f2`, `tools/ow` `985c137`). The adapter `WINDOWS_PORT.md` measured on
+Windows 10, `tvision/source/platform/win32con.cpp`, is C++11 -- `using` aliases in
+its own headers -- and this compiler stops at C++98: `using B = A;` in a two-line
+file is E498, "syntax error before 'B'", measured, which is the whole reason this
+image did not exist.
+`tvision/source/tvision/hardwrvr.cpp`, the classic Borland Win32 console driver that
+BC5 has always linked, is the only console driver available here, and its guard said
+Borland. So the platform has two console drivers chosen by the vintage of the
+compiler, and the change to make the second one visible is one guard widened, with
+three places left Borland's because the DPMI32 host they belong to is not under a
+`-bt=nt` process: BIOS INT 10 and its register globals, the `KERNEL32` export probe
+that distinguishes a PE from a DOS-extender client, and the width of
+`getTickCountMs()` that `hardware.h` splits by compiler. The trap in it was fallen
+into before it was seen, and it is the reason this section has a section of its own
+below. `__FLAT__` -- the guard a level up from the driver bodies -- is defined for
+**both** Watcom targets (macro dump: `-bt=nt` gives `__NT__ _WIN32 __FLAT__`,
+`-bt=os2` gives `__OS2__ __FLAT__`), so naming the compiler alone also compiles this
+front for OS/2, whose headers declare none of it: 21 errors, starting
+`symbol 'GetModuleHandle' has not been declared`. The driver's guard is now
+`__BORLANDC__ || ( __WATCOMC__ && __NT__ )`, matching what `hardware.h` already said
+for the ten inline console bodies, with the Borland half left unqualified because BC5
+targets Win32 and defines no `__NT__` -- testing it there would have switched
+Borland's console front off, silently. `--help` prints with argv intact, so the
+Watcom console startup hands over the command line the way the GUI startup was
+measured to.
+
+**A build that exits 0 is not a build, and four images were not evidence**
+(`tools/ow/build.sh`, tvision `ca98f52`). The check that was supposed to catch the
+OS/2 half of that guard was `tools/ow/build.sh all`, and it reported success: rc=0,
+four images staged, nothing to read. Meanwhile
+`/tmp/owobj/os2/tv/hardwrvr.o.log` held the 21 errors. The compile failed; the cache
+held an object for that file from the last build in which it compiled (21:51, against
+its neighbours at 01:02); the script compares the number of objects with the number of
+sources, which matched; `wlib` archived the stale object; the link and the four images
+were genuinely produced -- from a library carrying an object that had nothing to do
+with the source it was built from. What made it possible is that the cache is
+invalidated when the *flags* change and never when a source stops compiling, and a
+source-side break is exactly a build where the flags did not change. Both
+`os2_compile_one` and `win_compile_one` now delete the target object before invoking
+the compiler, so a failed compile leaves a countable hole; the OS/2 build of
+`hardwrvr.cpp` was then seen to compile (`636 lines, included 20892, 1 warning, no
+errors`), and all four images were rebuilt from an emptied cache, with every one of
+the per-file logs error-free, before any claim in this section was kept. Two numbers
+in the same script were lying quietly and are fixed with it: the archive reported
+"0 modules" for a library that links, because it counted `.o` names and OMF libraries
+store source paths, and the PM splice check printed `3` against a message saying to
+expect `2` -- it now counts the two driver names separately and fails if both are
+present, which is the thing it was always describing.
+
+**A key event says what text it carries, for both era compilers** (tvision
+`acb8f9a`). The image drew its frame and swallowed everything typed into it, and
+the console was innocent -- `tools/win/console_input_probe.cpp` prints what
+`ReadConsoleInput` returns, and the record arrives `KEY down=1 vk=88 scan=45 ch='x'`
+with the input handle signalling `WAIT_OBJECT_0` and all five `SetConsoleMode` calls
+the driver makes succeeding one flag at a time (0x1f7 in, 0x1b7 out, err=0). The
+fault was inside tvision: `TEventQueue::readKeyPress` filled `keyDown.text` and
+`textLength` under `__BORLANDC__` only, and atui's prompt inserts `text` -- not the
+char code -- so a non-Borland classic build queued every keystroke and had nothing
+to insert. Two things about that line are worth more than the fix. It explains why
+nobody ever saw this on the MSVC build: `win32con.cpp` fills `text` itself where it
+makes the event, and every other modern front end does the same (termio.cpp from the
+bytes off the terminal) -- the field is filled by whoever produces the event, and in
+the classic path the producer is this function. And **the windowed front implements
+`getKeyEvent` too and also leaves `text` alone**, so the Open Watcom GUI image had
+the identical hole; the same rule closes it, but that half is compiled and linked
+and *not measured*, because driving the windowed front needs `P7`'s injector and
+until somebody rebuilds it the claim is "same code path", which is not a
+measurement. After the fix: `hello` appears in the prompt with the caret after it,
+and Enter sends it -- the transcript shows `> hello` -- at 24x72 and at 14x60.
+
+**What the Windows console reproduces of the 2026-12-13 record** (`tools/pty`
+`403846b`). Five of the seven walks, read against the Linux grids: the confirmation
+box at 24 rows with the whole three-line command hung under its `$` and continuation
+rows indented; a 90-line command clipped with `...` and `Allow this to run?` still
+inside the box; the box still asking after ten bare letters, `Alt-Y` answering it
+(the record says `you allowed it`), `Space` on its own closing it the way it does on
+the Linux front (the record says `you declined`); the record of the call indented
+under its marker. One
+suspicion died on comparison: the Windows frame appeared to leave stray characters
+in columns 1-3 to the left of the box, and the Linux grid at the same step has the
+same characters in the same cells -- it is the transcript showing past the box's
+edge, not a rendering fault, and only the side-by-side made that visible.
+
+**The instrument now reports whether a cursor is showing** (`tools/pty`). The two
+fronts leave the cursor in different cells with a dialog up -- row 20 col 43 on
+Windows, row 23 col 1 on Linux -- which is either nothing at all or a caret sitting
+in the middle of a confirmation box, and a row and a column cannot answer which. So
+`show()` prints the emulator's visibility state next to them, and the first run of
+it answered: hidden on both fronts with the box up, visible in the prompt
+afterwards. pyte knows because hiding a cursor is an escape sequence like everything
+else on the wire.
+
+**Three things this front is not measured on, each measured rather than excused.**
+**No click**: wine's console driver has no mouse translation, and an SGR mouse press
+at 6,13 arrives as keystrokes with the left-Alt state set (`vk=18 ctrl=0x2`, then
+`[` and the rest) -- the probe's fourth answer, and the reason `cases/click.py` is
+not in this front's list. A harness that had run it would have "measured"
+Alt-chords and filed a caret bug. A real mouse on a real console is the Windows
+box's to measure. **No bracketed paste**: `cases/paste.py` is about a terminal
+telling the queue where its paste begins and this front has no terminal between its
+keyboard and itself. **No `--self-test`**: `tests/` is C++11 -- `auto` in loops,
+`_putenv_s`, and `<limits>` after `windows.h` colliding with its `min`/`max` macros
+-- and no era compiler builds it, which `compat/bcc/README.md` already says; so the
+core's behaviour on a Windows screen is measured through the TUI, and the 230 checks
+still run only on the Linux configurations. Where the caret walk did run, it ran
+differently and for a documented reason: this front puts one byte in a cell and the
+console answers a byte it cannot draw with `?`, so the CJK steps show the caret
+correctly following a row the front wrapped -- nine `?` cells, seven ending row 12
+and two starting row 13, cursor at row 13 col 3 -- rather than reproducing Linux's
+double-width arithmetic, which is the English-only scope
+`WINDOWS_PORT.md` records, seen from the other side.
+
+Gates, all of them after the `__NT__` fix: `tools/ow/build.sh clean` and then `all`,
+so from an emptied object cache, and once more after the reporting fixes -- every
+file recompiles on every run now, since an object is deleted before its compiler is
+invoked. Era sweep 248 of 248 compile clean, with BC5's own objects for both changed
+tvision files checked by timestamp, because "248 clean" answered from a stamp is not
+a result; gate98 unchanged at 139 diagnostics in 12 files, and its exit code is 1
+whenever there are any, which is a convention and not a failure; three Linux
+configurations build with ctest green; `all` rc=0 with four images, the OS/2 PM one
+still carrying 11 resource table entries and the Windows GUI one its resource
+caption -- and, because rc=0 is exactly what this section's own finding says is not
+enough, all 753 per-file compile and link logs in the cache were grepped for
+`Error!` and none contains one. Both trees committed and pushed; nothing left
+running.

@@ -183,7 +183,9 @@ make, not a convenience to take quietly.
 
 ## What Windows support already exists
 
-More than expected, and none of it has ever been compiled.
+More than expected. What this line said when the survey was taken -- *and none of it
+has ever been compiled* -- stopped being true at `P1` for MSVC, and stopped again at
+`P10` for the era toolchain; the survey stays because the phases cite it row by row.
 
 - `src/net/sock_win.cpp` -- 227 lines, complete Winsock2 socket backend.
 - `src/core/thread_win.cpp` -- `_beginthreadex` backend, matching the seam in
@@ -200,7 +202,11 @@ More than expected, and none of it has ever been compiled.
   `main.cpp`, `sock.h`, `run_command_tool.cpp`, and in `tests/selftest.cpp`.
 - tvision has a real Win32 console adapter (`tvision/source/platform/win32con.cpp`,
   selected at `platform.cpp:40`), and its `ncursesw not found` fatal error sits
-  inside `if(NOT WIN32)`, so it is unreachable here.
+  inside `if(NOT WIN32)`, so it is unreachable here. *Update from `P10`:* it is
+  unreachable for a different reason than build wiring -- it is C++11, and the era
+  compilers stop at C++98, so an era Windows console image takes the classic driver
+  (`tvision/source/tvision/hardwrvr.cpp`) instead, and the platform has two console
+  drivers chosen by the vintage of the compiler.
 - **Third-party dependencies beyond tvision: none.** No curl, no OpenSSL, no zlib.
   atui does plain HTTP over sockets and rejects `https` deliberately
   (`src/net/url.cpp:44-53`), so there is no TLS dependency to hunt for. The whole
@@ -1717,6 +1723,115 @@ the two seam sources); gate98 unchanged at 139 diagnostics in 12 files; the thre
 directories build and pass ctest, one test each; the wine image `d33c922f...` and the box-native
 image `5b771b9e...` both ran the six-request pass with no config drift (ini hash identical before
 and after) and both hosts left with no `atui`, `entrydrive` or `notepad` process.
+
+**P10 -- the era toolchain builds a Windows console image, and two compilers were filling different fields.**
+
+*Exit: an era-built Windows console image draws a frame and answers a keyboard.*
+**Done** -- `tools/ow/build.sh wincon`, a PE32 character-mode image, 1,891,328
+bytes, staged with the other three at `build-ow/wincon/atui.exe`, built by
+`wpp386 -bt=nt` on the Linux box that already cross-builds both OS/2 images. No
+wine in the build; wine only runs it, and that is a check.
+
+The reason it had never been built is a compiler fact and not a missing phase:
+`tvision/source/platform/win32con.cpp`, the adapter `P4` looked at and measured on
+Windows 10, is C++11 -- `using` aliases in its own headers, `constexpr` in its
+neighbours -- and Open Watcom's C++ front stops at C++98: `using B = A;` in a
+two-line file is E498, `syntax error before 'B'; probable cause: incorrectly
+spelled type name`, measured. MSVC compiles it; this toolchain cannot. So the
+platform now has **two console drivers, and the vintage of the compiler picks one**.
+Both are in the source list everywhere: the classic file is empty unless `__FLAT__`
+is defined, which neither gcc nor MSVC defines, so a modern build gets
+`win32con.cpp` and an era build gets `tvision/source/tvision/hardwrvr.cpp`, the
+classic Borland driver, with nothing in between. That was already true of the era
+build's own era -- BC5 has always linked `hardwrvr.cpp` -- and what it meant for a
+Watcom image was that the driver existed and its guard said Borland.
+
+Widening that guard is most of the change, and three places in the driver stayed
+Borland's because the DPMI32 host they belong to does not exist under `-bt=nt`:
+BIOS INT 10 and its register globals, the `KERNEL32`-exports-`Borland32` probe that
+tells a PE from a DOS-extender client, and the width of `getTickCountMs()`, which
+`hardware.h` splits by compiler. The trap in it is the kind no error message points
+at, and it was fallen into before it was seen: `__FLAT__`, the guard one level up
+from the driver bodies, is defined for **both** Watcom targets (macro dump --
+`-bt=nt` gives `__NT__ _WIN32 __FLAT__`, `-bt=os2` gives `__OS2__ __FLAT__`), so a
+guard naming the compiler alone compiles this Win32 front into the OS/2 build too,
+where the OS/2 headers declare none of it -- 21 errors, first
+`symbol 'GetModuleHandle' has not been declared`, then `STD_INPUT_HANDLE`, all of
+`GetConsoleMode`/`SetConsoleScreenBufferSize` and their flags. The driver's own
+guard therefore reads `__BORLANDC__ || ( __WATCOMC__ && __NT__ )`, and `hardware.h`
+says the same thing for the ten inline console bodies it shares with the file. The
+Borland half stays unqualified because BC5 builds this for Win32 and defines no
+`__NT__`; testing it there would switch Borland's own console front off, which is
+the opposite failure and equally silent.
+
+That the error took a rebuild to find is worth recording on its own terms, because
+the build script said nothing. The first `all` run after the widening exited 0 with
+four images while `/tmp/owobj/os2/tv/hardwrvr.o.log` carried those 21 errors: the
+compile failed, the object cache still held the object from the last build in which
+the file compiled, the count of objects matched the count of sources, and `wlib`
+archived the stale object into `tvision.lib`. The images themselves were fine -- the
+stale object was the size the fixed guard produces, 3265 bytes, and it predates the
+widening by an hour and a half (`hardwrvr.o` 21:51 against its neighbours at 01:02),
+because before the widening the file compiled to nothing but its statics for OS/2 --
+but the claim "the OS/2 images still link behind this change" was not one that run
+had the right to make. `os2_compile_one` and `win_compile_one` now `rm -f` their target
+object before invoking the compiler, so a failure leaves a hole for the object count
+to find, and the four images were rebuilt from an emptied cache before this paragraph
+was written. Two reporting lines in that script were fixed on the way past, both for
+printing something untrue rather than nothing: the library member count matched `.o`
+names when OMF libraries store source paths (it read "0 modules" for a library that
+links), and the PM splice check compared one total against a stated expectation of
+another number.
+
+What the image then did was draw its first frame and swallow every keystroke. The
+cause is a row this doc's own table should have carried: **`TEventQueue::readKeyPress`
+filled `keyDown.text` under `__BORLANDC__` only**, and atui's prompt inserts `text`
+rather than the char code, so a non-Borland classic build received the key, queued
+it, and had nothing to insert. The console layer was innocent and is now provable
+so: `tools/win/console_input_probe.cpp` prints what `ReadConsoleInput` returns,
+and the record for `x` arrives `KEY down=1 vk=88 scan=45 ch='x'` with the handle
+signalling `WAIT_OBJECT_0` and all five `SetConsoleMode` calls the driver makes
+succeeding. Note who was never affected: the MSVC console build, because
+`win32con.cpp` fills `text` itself where it makes the event -- which is also why
+this stayed hidden. Note who else was: **the windowed front implements
+`getKeyEvent` too and also leaves `text` alone**, so the Open Watcom GUI image had
+the same hole, and the same one-line rule closes it. The GUI half is compiled and
+linked and *not measured* -- driving that front needs `P7`'s injector, and until
+someone rebuilds it the claim is "same code path, same fix", which is not a
+measurement.
+
+The instrument is `tools/pty` with `FRONT=wincon` -- the same pty kit, the same
+seven walks, the same scripted model, and a Windows console program behind wine
+instead of a Linux one, because a console program in a pty is the same instrument
+whatever made the console. It reproduced, cell for cell against the Linux grids
+from the same commit: the box at 24 rows with the whole command hung under the `$`,
+the question surviving a 90-line command clipped as `...`, the box still asking
+after ten bare letters with Alt-Y answering and Space declining, typed text landing
+with the caret behind it. Where the grids differed, they differed for a reason this
+doc already had: the classic front puts one byte in a cell, and the console answers
+a byte it cannot draw with `?` -- the English-only scope decided above.
+
+Three things this front is not measured on, each with its measurement attached
+rather than an assumption: **no click**, because wine's console driver has no mouse
+translation and delivers an SGR mouse sequence as keystrokes with left-Alt held
+(`vk=18 ctrl=0x2`, then `[` and the rest -- the probe's fourth answer), so the click
+claim remains a claim about the Linux front and a harness that "measured" it here
+would have measured Alt-chords; **no bracketed paste**, because there is no terminal
+between this keyboard and itself; and **no `--self-test`**, because `tests/` is
+C++11 (`auto` in loops, `_putenv_s`, and `<limits>` after `windows.h` colliding with
+its `min`/`max`) and no era compiler builds it, which `compat/bcc/README.md`
+already says. The core's behaviour on a Windows screen is therefore measured through
+the TUI and not through the suite.
+
+Gates: era sweep 248 of 248 compile clean, with BC5's own objects for both changed
+`tvision` files verified rebuilt rather than stamped; gate98 unchanged at 139
+diagnostics in 12 files; the three Linux configurations build with ctest green;
+`tools/ow/build.sh all` rc=0 with four images -- OS/2 console, OS/2 PM with 11
+resource table entries, Windows GUI, Windows console -- run from an emptied object
+cache, and with all 753 per-file logs in that cache checked for `Error!` rather than
+the exit code being taken on trust, which is a gate this phase had to add after it
+was fooled by the exit code once. The record of the pass, with the grids and the
+exclusions, is `TESTING.md` under 2026-12-14.
 
 ## Open questions
 
