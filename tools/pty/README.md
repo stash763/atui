@@ -21,6 +21,7 @@ python3 -m venv tools/pty/.venv && tools/pty/.venv/bin/pip install pyte
 tools/pty/pass.sh                 # every case, grids in /tmp/atui-pty-pass/
 tools/pty/pass.sh paste click     # or some of them
 BINARY=./build-nothreads/atui tools/pty/pass.sh card
+FRONT=wincon tools/pty/pass.sh    # the Open Watcom Windows console image, under wine
 ```
 
 `pass.sh` starts `model.py`, writes an ini that points at it with the permission
@@ -42,10 +43,14 @@ A scenario is Python that sets `scenario` to steps: `("keys", b"...")` writes th
 bytes in **one** `write()`, which is what a burst looks like to an input queue
 that guesses; `("type", b"...")` writes a byte at a time 30 ms apart, which is
 what typing looks like; `("wait", s)` pumps output; `("show", label)` prints the
-grid with the cursor marked `<`; `("do", fn)` runs something with `fd`, `screen`,
-`pump` and `resize` in scope. For anything paste-shaped the difference between
+grid with the cursor marked `<` and says in the heading whether that cursor is
+visible or hidden; `("do", fn)` runs something with `fd`, `screen`, `pump` and
+`resize` in scope. For anything paste-shaped the difference between
 `keys` and `type` is the experiment — see `cases/paste.py`, where the order of
 the steps is itself the case. `click(col, row)` builds an SGR press and release.
+Visibility is in the heading because "the caret is in the middle of the
+confirmation box" is only a defect if a caret is showing, and the two Windows and
+Linux fronts leave a hidden cursor in different cells with a dialog up.
 
 ## Cases
 
@@ -64,11 +69,37 @@ with a long markdown answer, always the same bytes. A live model measures two
 different answers, which measures nothing; that is also why
 `tools/fake_stream.py` exists.
 
-## What this kit does not do
+## Two fronts, and what each cannot be asked
 
-It drives the Linux front only. The Windows and OS/2 front ends have their own
-instruments (`tools/win/`, `tools/os2/`) and their own records, and nothing here
-should be read as a claim about them. It also does not measure timing: the waits
-in a scenario are "enough for this program on this machine", not assertions, and
-a case that needs longer on slower hardware should get a longer wait rather than
-a pass criterion.
+The kit drives a **terminal program** in a pty, which it now does for two of
+them: the Linux front, and the Open Watcom Windows console image
+(`tools/ow/build.sh wincon`) under wine. The second is not a build trick — wine
+sits between the pty and a PE32 console program, and what is read is that
+program's own console calls rendered by an emulator that has never heard of
+either. It is a check, which is what wine is for here.
+
+What the Windows front cannot be asked through this instrument, and why:
+
+* **a click.** wine's console driver does not turn a mouse escape sequence into a
+  `MOUSE_EVENT`; measured with a probe that prints what `ReadConsoleInput`
+  returns, an SGR press at 6,13 arrives as keystrokes with the left-Alt state set
+  (`vk=18 ctrl=0x2`, then `[` and the rest). So `cases/click.py` is not in this
+  front's list, and "a click puts the caret where it landed" stays a claim about
+  the Linux front. A real mouse on a real console is the Windows box's to measure.
+* **a bracketed paste.** `cases/paste.py` is about a terminal telling the queue
+  where its paste begins; this front has no terminal between its keyboard and
+  itself. What a burst of keys does here is the same question with a different
+  shape, and it is written up in `TESTING.md` rather than run.
+* **the wide-character expectation.** This front puts one byte in a cell, and the
+  console answers a byte it cannot represent with `?` — the English-only scope
+  `WINDOWS_PORT.md` records. The `caret.py` steps still run and still mean
+  something: the caret follows a row the front wrapped.
+
+The OS/2 fronts have their own instruments (`tools/os2/`) and their own records,
+and nothing here should be read as a claim about them.
+
+Nothing here measures timing: the waits in a scenario are "enough for this program
+on this machine", not assertions, and a case that needs longer on slower hardware
+should get a longer wait rather than a pass criterion. Nor does it measure the
+windowed Windows front — that is `tools/win/`, which has the injector and the
+resource checks a program that does not own a screen needs.

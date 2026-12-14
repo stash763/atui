@@ -23,17 +23,74 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-BINARY="${BINARY:-$ROOT/build/atui}"
 PORT="${PORT:-8123}"
-OUT="${OUT:-/tmp/atui-pty-pass}"
 PY="${PYTHON:-}"
+
+# Which front to measure.  The walks and the instrument are the same -- a program
+# in a pty, its screen read back out of a terminal emulator -- and what differs is
+# the program line and the one thing each front cannot start without:
+#
+#   FRONT=linux    (default) the binary cmake built
+#   FRONT=wincon   the Open Watcom Windows console image (tools/ow/build.sh wincon),
+#                  run under wine.  wine is between the pty and a PE32 console
+#                  program: that is a check, not a build, and it is a check of the
+#                  program's own console calls -- what it draws and what it reads
+#                  are its doing, with wine's console implementation answering.
+FRONT="${FRONT:-linux}"
+case "$FRONT" in
+    linux)
+        BINARY="${BINARY:-$ROOT/build/atui}"
+        ARGS="${ARGS:-}"
+        OUT_DEFAULT=/tmp/atui-pty-pass
+        cases_default="card cardlong click caret paste dlgkeys dlgkeys_space"
+        ;;
+    wincon)
+        BINARY="${BINARY:-wine}"
+        ARGS="${ARGS:-$ROOT/build-ow/wincon/atui.exe}"
+        # Two things wine wants that nobody should have to remember on the command
+        # line: the prefix every wine run of this repo uses (tools/win/seam_wine.sh
+        # defaults to the same one), and no debug output, because this process's
+        # stdout is the screen being read.
+        export WINEPREFIX="${WINEPREFIX:-$HOME/.local/share/wineprefixes/Win32}"
+        export WINEDEBUG="${WINEDEBUG:--all}"
+        OUT_DEFAULT=/tmp/atui-pty-pass-wincon
+        # Two of the seven walks are not in this list, and both reasons are
+        # measurements rather than convenience:
+        #   paste -- the case is about a terminal telling the queue where its paste
+        #     begins, and this front has no terminal between its keyboard and
+        #     itself: ReadConsoleInput hands it records.
+        #   click -- wine's console driver does not turn a mouse escape sequence
+        #     into a MOUSE_EVENT.  Measured with a probe that prints whatever
+        #     ReadConsoleInput returns: an SGR press at 6,13 arrives as keystrokes
+        #     with the left-Alt state set (vk=18 ctrl=0x2, then '[' and so on), so
+        #     the instrument cannot feed this front a click and the click claim
+        #     stays a Linux-front claim.  The probe is in the tree:
+        #     tools/win/console_input_probe.cpp, with its answers in its header.
+        #     Real mouse input on a real Windows console is the Windows box's to
+        #     measure.
+        # The wide-character steps of caret.py do run, and they run differently:
+        # this front puts one byte in a cell and the console answers a byte it
+        # cannot represent with '?', which is the English-only scope
+        # WINDOWS_PORT.md records.  What those steps show here is that the caret
+        # follows a row the front wrapped, not what it wrapped on.
+        cases_default="card cardlong caret dlgkeys dlgkeys_space"
+        ;;
+    *)
+        echo "FRONT=? unknown front '$FRONT' (linux | wincon)" >&2
+        exit 2
+        ;;
+esac
+OUT="${OUT:-$OUT_DEFAULT}"
 
 case_want=("$@")
 if [ ${#case_want[@]} -eq 0 ]; then
-    case_want=(card cardlong click caret paste dlgkeys dlgkeys_space)
+    read -r -a case_want <<< "$cases_default"
 fi
 
-[ -x "$BINARY" ] || { echo "no program to run at $BINARY (BINARY=... to point elsewhere)"; exit 2; }
+command -v "$BINARY" >/dev/null 2>&1 && [ -x "$(command -v "$BINARY")" ] \
+    || { echo "no program to run at $BINARY (BINARY=... to point elsewhere)"; exit 2; }
+[ -f "$ARGS" ] || [ -z "$ARGS" ] \
+    || { echo "no program behind $BINARY: $ARGS (tools/ow/build.sh wincon builds it)"; exit 2; }
 
 # pyte is the one dependency, and it is the instrument rather than a convenience:
 # without an independent emulator there is no second opinion about the grid.
@@ -83,7 +140,8 @@ run_case() {
     [ -f "$f" ] || { echo "$name: no such case"; return 1; }
     echo "=== $name (${rows}x${cols}) -> $OUT/$name.txt"
     ATUI_CONFIG="$RUN/atui.ini" "$PY" "$HERE/drive.py" "$BINARY" \
-        --rows "$rows" --cols "$cols" --scenario "$f" > "$OUT/$name.txt" 2>&1
+        --rows "$rows" --cols "$cols" --scenario "$f" --args "$ARGS" \
+        > "$OUT/$name.txt" 2>&1
     local rc=$?
     if [ $rc -ne 0 ]; then
         echo "  INSTRUMENT: drive.py exited $rc; head of its output:"

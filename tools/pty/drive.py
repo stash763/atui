@@ -35,6 +35,7 @@ import fcntl
 import os
 import pty
 import select
+import shlex
 import struct
 import sys
 import termios
@@ -58,6 +59,14 @@ def main(argv=None):
     ap.add_argument("--rows", type=int, default=ROWS)
     ap.add_argument("--cols", type=int, default=COLS)
     ap.add_argument("--scenario", default=os.environ.get("SCENARIO", ""))
+    # Arguments for the program, as one shell-quoted string, rather than trailing
+    # positionals: the option-then-binary order is what tools/pty/pass.sh already
+    # types, and REMAINDER would eat --rows the next time anybody reordered.
+    # It exists because the program is not always the only thing in the pty:
+    # `--args build-ow/wincon/atui.exe wine` puts a Windows console image behind
+    # the same emulator, which is how the Windows front gets measured at all.
+    ap.add_argument("--args", default="",
+                    help="arguments for the program (one shell-quoted string)")
     a = ap.parse_args(argv)
     if not a.scenario:
         sys.exit("no scenario: --scenario FILE (or SCENARIO=FILE)")
@@ -66,7 +75,7 @@ def main(argv=None):
     # locals: the case calls back into click()/resize() and run() reads the
     # module-level `scenario` it set.
     exec(compile(open(a.scenario).read(), a.scenario, "exec"), globals())
-    run(a.binary)
+    run(a.binary, shlex.split(a.args))
 
 
 fd = None
@@ -93,8 +102,14 @@ def pump(total=0.4):
 
 
 def show(label):
-    print("=== %s: cursor row %d col %d"
-          % (label, screen.cursor.y + 1, screen.cursor.x + 1))
+    # The cursor's visibility is part of the measurement and not an ornament:
+    # "the caret is in the middle of the confirmation box" is only a defect if a
+    # caret is showing, and a program that hides a cursor but leaves it somewhere
+    # surprising is a different claim from one that shows it there.  pyte knows,
+    # because hiding it is an escape sequence like everything else on the wire.
+    print("=== %s: cursor row %d col %d, %s"
+          % (label, screen.cursor.y + 1, screen.cursor.x + 1,
+             "hidden" if screen.cursor.hidden else "VISIBLE"))
     for y in range(ROWS):
         line = "".join(screen.buffer[y][x].data for x in range(COLS))
         if y == screen.cursor.y and screen.cursor.x < COLS:
@@ -118,7 +133,7 @@ def click(col, row, steps=None):
     return out
 
 
-def run(binary):
+def run(binary, extra=()):
     global fd, screen, stream
     if not scenario:
         # An instrument that measures nothing must not look like a pass: this
@@ -127,7 +142,7 @@ def run(binary):
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
-        os.execvp(binary, [binary])
+        os.execvp(binary, [binary] + list(extra))
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     # Echo off.  A pty echoes what we write back into the stream we read, and an
     # emulator reading that echo moves its own cursor -- every caret measurement
