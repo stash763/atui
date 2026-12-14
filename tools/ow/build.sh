@@ -10,6 +10,7 @@
 #      tools/ow/build.sh os2          console image  (LX)
 #      tools/ow/build.sh os2pm        PM image       (LX + resources)
 #      tools/ow/build.sh win          Win32 GUI      (PE32)
+#      tools/ow/build.sh wincon       Win32 console  (PE32, the classic driver)
 #      tools/ow/build.sh all          linux (cmake) + every cross image
 #      tools/ow/build.sh one src/tui/app.cpp     one file, os2 flags, stop
 #      tools/ow/build.sh clean        drop the object cache and the staged images
@@ -378,9 +379,24 @@ target_os2() { os2_stage_compat && build_os2_tvision && build_os2_program; }
 #    function is ambiguous" from utfcpp's own append() overloads under wpp386
 #    (measured), and the era face is the one this repository tests.
 # --------------------------------------------------------------------
-NT_FLAGS="-bt=nt -5 -od -w3 -xs -xr
+NT_BASE="-bt=nt -5 -od -w3 -xs -xr
     -D__WIN32__ -DWIN32 -DWINVER=0x0600 -D_WIN32_WINNT=0x0600
-    -DNOTASM -DUTF_CPP_ERA_STD=1 -DATUI_WINUI -DATUI_HAVE_WIN_DESKTOP=1"
+    -DNOTASM -DUTF_CPP_ERA_STD=1"
+# The front-end marks are deliberately not in the shared line above.  ATUI_WINUI
+# has to be build-wide rather than per file -- hardware.h's inline Win32 console
+# bodies compete with the windowed driver, and a TU compiled without the mark
+# inlines a console call into an image whose driver is a window (the header's
+# comment on that block is the rule) -- so the two Windows images are two flag
+# sets and two object caches, and sharing one cache is how a console call reaches
+# a windowed image.
+NT_FLAGS="$NT_BASE -DATUI_WINUI -DATUI_HAVE_WIN_DESKTOP=1"
+# The console image: the classic Win32 console driver (source/tvision/hardwrvr.cpp),
+# no windowed front, and no desktop seam to register.  No `_CONSOLE` define, which
+# BC5's era line does pass: Borland's own headers read it, and nothing in src/,
+# tvision/ or compat/ does (grepped), while Watcom takes the subsystem from the
+# link's `system nt`.  Matching the era compiler on a define it needs and nobody
+# else reads would only make the two harder to compare.
+NT_CONSOLE="$NT_BASE"
 NT_INCLUDES="-i=compat/ow/include -i=src -i=tvision/include
     -i=tvision/include/tvision -i=tvision/source/tvision
     -i=utfcpp/source -i=$OWINC_NT -i=$OWINC_COMMON"
@@ -397,7 +413,12 @@ win_compile_one() { # <source> <objdir> [extra flags]
     # diagnosed).
     local obj="$objd/$(basename "$(dirname "$src")")_$(basename "${src%.*}").o"
     mkdir -p "$objd" || return 1
-    local cc=wpp386 flags="$NT_FLAGS"
+    local cc=wpp386 flags="${NT_ACTIVE:-$NT_FLAGS}"
+    # ${NT_ACTIVE:-...}: a target that needs the other front's marks sets NT_ACTIVE
+    # in its own scope (bash dynamic scope, and both targets are functions), because
+    # the two Windows images differ by flags that have to reach every file and
+    # cannot be appended per call -- see the flag block above.  Unset means GUI, as
+    # it has always meant.
     case "$src" in
         *.c)
             # The C front end has no use for -xs/-xr (no exceptions, no RTTI
@@ -547,6 +568,109 @@ link_win() {
     stage_image win "$win_objs/atui.exe"
 }
 
+# --------------------------------------------------------------------
+#  Windows console: this compiler's other front, and the only one it can have.
+#
+#  The GUI image above takes source/winui/hardwwin.cpp.  This one takes the classic
+#  layer's Win32 console driver, source/tvision/hardwrvr.cpp, and that is not a
+#  preference between two working options: the modern layer's console adapter
+#  (source/platform/win32con.cpp) is C++11 -- `using` aliases in its own headers,
+#  constexpr in its neighbours -- and this compiler stops at C++98, measured, so a
+#  legacy Windows console image has one driver available and it is the one the BC5
+#  era build has always used.  Getting here was a matter of the same file compiling
+#  for both era compilers: one guard widened, and the three Borland-only places in
+#  it marked where they stand.
+#
+#  What is NOT in this image, and why: no windowed front, no desktop seam
+#  registered (without ATUI_HAVE_WIN_DESKTOP screen_none.cpp and appman_none.cpp
+#  answer "no capture, no window list", which is what platform/screen.h wants from a
+#  session with no desktop, and it is what keeps the capture tools from being
+#  offered to a model at all), and no resources: dialogs.rc is the windowed front's,
+#  while the box this image draws is TVision's own TDialog on a console screen
+#  buffer.
+# --------------------------------------------------------------------
+wincon_objs="$OUT/wincon"
+
+target_wincon() {
+    mkdir -p "$wincon_objs" || return 1
+    local NT_ACTIVE="$NT_CONSOLE"
+    local sig="$NT_CONSOLE $NT_INCLUDES $VERSION_FLAG"
+    if [ "$(cat "$wincon_objs/.flags" 2>/dev/null)" != "$sig" ]; then
+        rm -f "$wincon_objs"/*.o
+        printf '%s' "$sig" > "$wincon_objs/.flags"
+    fi
+    local files=() f
+    # Everything in the classic layer but the generator -- which is the era GUI
+    # list minus its one skip, because the console front is the thing this image
+    # is built around.  hardwvos2.cpp and hardwspm.cpp come along and compile to
+    # nothing under __OS2__, as they do in the GUI list.
+    for f in tvision/source/tvision/*.cpp; do
+        case "$f" in */geninc.cpp) continue ;; esac
+        files+=("$f")
+    done
+    files+=(src/main.cpp)
+    for d in core tui tools settings net; do
+        for f in src/$d/*.cpp; do files+=("$f"); done
+    done
+    for f in src/platform/*.cpp; do files+=("$f"); done
+    echo "=== Windows console objects ==="
+    echo "  ${#files[@]} files, $JOBS at a time"
+    _wcone() { win_compile_one "$1" "$wincon_objs" -DATUI_HAVE_NETWORK=1; }
+    run_many "$JOBS" _wcone "${files[@]}" || return 1
+    # One front, the same check the GUI list makes: the console driver and the
+    # window driver define the same THardwareInfo and the linker would pick a duel
+    # rather than report one.
+    local fronts
+    fronts=$(printf '%s\n' "${files[@]}" | grep -cE 'hardwrvr\.cpp|hardwwin\.cpp$')
+    [ "$fronts" = 1 ] || { echo "  $fronts hardware fronts in the list; want 1"; return 1; }
+    link_wincon
+}
+
+link_wincon() {
+    # Archived layer, loose program objects: the GUI link's shape for the GUI
+    # link's reason -- loose, the classic layer's file browsers ask the linker for
+    # Borland's fnsplit/findfirst, and members of a library no atui screen reaches
+    # are never pulled.
+    echo "=== archive the layer (wincon/tvisionnt.lib) ==="
+    rm -f "$wincon_objs/tvisionnt.lib"
+    local tvobjs=() f
+    for f in "$wincon_objs"/tvision_*.o; do tvobjs+=("+$f"); done
+    wlib -q -n "$wincon_objs/tvisionnt.lib" "${tvobjs[@]}" \
+        > "$wincon_objs/wlib.log" 2>&1 \
+        || { echo "  wlib failed"; tail -3 "$wincon_objs/wlib.log"; return 1; }
+    echo "  ${#tvobjs[@]} layer objects, $(stat -c %s "$wincon_objs/tvisionnt.lib") bytes"
+    echo "=== link (system nt: the console subsystem, not nt_win) ==="
+    local rsp="$wincon_objs/link.rsp"
+    {
+        echo "system nt"
+        echo "name $wincon_objs/atui.exe"
+        echo "op m"
+        echo "option stack=256k"
+        local f
+        for f in "$wincon_objs"/*.o; do
+            case "$f" in */tvision_*.o) continue ;; esac
+            echo "file $f"
+        done
+        echo "library $wincon_objs/tvisionnt.lib"
+        # The GUI image's gdi32/comctl32/comdlg32/uuid are window-manager libraries
+        # and this image asks for none of them; these three are what the network
+        # seam and the process/environment calls reach.
+        local l
+        for l in ws2_32.lib user32.lib advapi32.lib; do
+            echo "library $WATCOM/lib386/nt/$l"
+        done
+    } > "$rsp"
+    wlink @"$rsp" > "$wincon_objs/link.log" 2>&1
+    local rc=$?
+    grep -vE "^Open Watcom|^Copyright|^Portions|^Source code|^See https" "$wincon_objs/link.log" | tail -8
+    if [ $rc -ne 0 ] || [ ! -f "$wincon_objs/atui.exe" ]; then
+        echo "LINK FAILED"; return 1
+    fi
+    file "$wincon_objs/atui.exe"
+    echo "  image: $wincon_objs/atui.exe (console subsystem: $(file -b "$wincon_objs/atui.exe" | grep -c "console" || true))"
+    stage_image wincon "$wincon_objs/atui.exe"
+}
+
 # The three Linux configurations the gates keep, so that `all` is every
 # platform this program builds on and not three images plus a promise.
 target_linux() { mkdir -p "$OUT" || return 1
@@ -568,9 +692,10 @@ case "${1:-all}" in
     os2)   target_os2 ;;
     os2pm) os2_stage_compat && target_os2pm ;;
     win)   target_win ;;
+    wincon) target_wincon ;;
     all)   target_os2 && os2_stage_compat && target_os2pm && target_win \
-               && target_linux ;;
+               && target_wincon && target_linux ;;
     one)   shift; os2_stage_compat; mkdir -p "$OUT/os2/one"; os2_compile_one "$1" "$OUT/os2/one" -DATUI_HAVE_NETWORK ;;
-    clean) rm -rf "$OUT/os2" "$OUT/win" "$STAGE" ;;
-    *)     echo "unknown target '$1' (os2 | os2pm | win | all | one <file> | clean)" >&2; exit 2 ;;
+    clean) rm -rf "$OUT/os2" "$OUT/win" "$OUT/wincon" "$STAGE" ;;
+    *)     echo "unknown target '$1' (os2 | os2pm | win | wincon | all | one <file> | clean)" >&2; exit 2 ;;
 esac
