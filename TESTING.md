@@ -324,7 +324,9 @@ worker thread and the TUI handshake lives in `src/tools/approval.{h,cpp}`:
 - The TUI installs a `TuiApprover` (`src/tui/app.cpp`). `approve()` runs on the
   worker thread: it publishes the request and blocks. `pollSink_()` (the 50 ms
   timer on the UI thread) picks it up and shows a modal Yes/No box; Yes runs the
-  tool, anything else declines. A `g_approvalShowing` guard prevents a re-entrant
+  tool, anything else declines. (`approvalSummary()` is not one line any more:
+  since 2026-12-13 it arrives with its line breaks, and the box hangs them
+  under `$ ` — see the box's own bullet below.) A `g_approvalShowing` guard prevents a re-entrant
   dialog while the modal box pumps its own event loop.
 - The box is a `TDialog` built by `showApprovalDialog_()`, **not**
   `messageBox()`: TVision's `makeRect()` sizes a message box for about three
@@ -337,6 +339,21 @@ worker thread and the TUI handshake lives in `src/tools/approval.{h,cpp}`:
   and `No` second: `No` ends up focused and default, so **Enter and Esc both
   decline** and allowing takes a deliberate Alt-Y. The keystrokes are spelled out
   in the box text.
+- **A button answers its hot key only as an Alt chord.** TVision also answered
+  the bare letter during a dialog's post-process pass, and because atui keeps
+  dialogs in front of the prompt, that meant typing pressed buttons: a bare `r`
+  was pressing `~R~ember`, which approves *and* permanently allows the command.
+  Measured on the Linux front with the box up: after the fix it survives `a d
+  e k n o r s w y`, and Alt-Y / Alt-R still do what the box says. `Space` still
+  presses the focused button — which here is `No`, so it declines; that is the
+  safe direction and it is what Space has always done in TVision dialogs.
+- The box is laid out in three parts — the sentence naming the tool, the command
+  (indented two columns, wrapped at the width that is left), and the reason plus
+  the closing question — and the command is the part that gives up rows: it is
+  clipped first, with `...` saying so, so that "Allow this to run?" and the
+  keystrokes are always on the screen. Before this, one body string clipped at
+  the bottom of a 24-row terminal showed ten rows of script and no question at
+  all.
 ### What the transcript keeps of a tool call
 
 The confirmation box disappears once answered, so the transcript carries the
@@ -363,10 +380,20 @@ $ echo hello from atui             tkTool: Tool::callPreview(args)
 - Argument text is shaped by `src/tools/preview.h` (`previewClip()`): line
   breaks kept, tabs expanded, control bytes replaced, capped at
   `kMaxPreview` bytes, trailing blanks dropped — the model can put anything in
-  an argument and the transcript still renders one sane row per line.
+  an argument and the transcript still renders one sane row per line. The cap is
+  a byte count, so it lands inside a character whenever the model wrote one: the
+  character is dropped rather than half-printed (`dropPartialTail()`), because
+  the transcript is also what goes back to the model on the next turn and half a
+  character is corrupt text, not merely a ragged row. There are two budgets and
+  the reason is in the header: `kMaxPreview` (4000) for the record, which shows a
+  whole script, and `kMaxApprovalPreview` (500) for the confirmation box, which
+  has a question to fit underneath.
 - The renderer (`relayout()`, `kTool` branch in `src/tui/app.cpp`) prefixes the
-  first line with `$ ` and indents continuation lines under it; the result is
-  indented two columns in a dimmer role (`rToolOut`).
+  first line with `$ ` and indents continuation lines under it — both of those
+  prefixes are added **after** the wrap, at the width that is left, so a command
+  line longer than the terminal continues under its own marker instead of
+  jumping to the margin and reading as a second record. The result is indented
+  two columns in a dimmer role (`rToolOut`).
 - A collapsed record never takes more than `kToolRows` (5) rows: the command
   line first (it *is* the record, so it is never cut), then as much of the
   result as fits, then `.. N more lines (click to expand)`. Clicking anywhere on
@@ -382,7 +409,11 @@ $ whoami
   The user declined to run 'run_command'.
 ```
 
-`tool: call previews` in the self-tests covers the shaping rules; `oai: chat
+`tool: call previews` in the self-tests covers the shaping rules through the
+tools themselves, and `tests/preview_test.cpp` covers `preview.h` directly —
+including every cap in range over 2-, 3- and 4-byte characters, which is the
+only way to hold the tail rule, since it has four ways to be wrong.
+`oai: chat
 tool loop` and `oai: tool approval allow/deny` check the token pair through the
 mock server (their `drainKinds()` marks each token's kind so a record cannot be
 confused with answer text).
@@ -1453,6 +1484,20 @@ Behavior:
   separator). A caret sitting one past the last column of a full row is clamped
   onto that column — the view has no cell beyond it, and a caret outside the view
   is dropped rather than drawn.
+- **A click in the text moves the caret there.** It used to take the focus and
+  leave the caret where it was, so clicking into the middle of a wrapped message
+  to fix a word put the fix at the end of the message, with no cue that it had.
+  `placeCaretAt()` resolves the click with the same whole-character column walk
+  `caretPos()` reports (`offsetAtColumn()`), so a click lands on a character
+  boundary; coordinates are clipped, not refused — a click past the end of a row
+  means the end of that row, and the separator row above the text means the same
+  column of its first row. Measured: click at column 6 of the second wrapped row
+  and the next character lands between `julie` and ` kilo lima`.
+- A paste's newline is dropped along with every other control byte, which means
+  a multi-line paste arrives glued into one row (measured: `first pasted line` +
+  `second pasted line` in one row). That is the same rule that keeps a pasted
+  block from submitting itself, and it is a rough edge worth one: the paste
+  survives as text, and the text is what goes to the model.
 
 Focus & plumbing notes (learned via `tui-test`):
 
@@ -8508,3 +8553,114 @@ Gates: era sweep 248 of 248 compile clean (two new seam sources over the previou
 unchanged at 139 diagnostics in 12 files; the three Linux configurations build and pass ctest,
 one test each. Both hosts left idle -- no `atui`, `entrydrive`, `notepad` or scripted-server
 process, ini hashes identical to their before-run values, Windows control released.
+
+## 2026-12-13 -- what a command record owes, where a click puts a caret, and two keystroke rules that were wrong
+
+Three of the four things in this section came out of one instrument, so it is
+described first. The Linux front runs in a pty; a driver script writes its input
+and reads its screen back through a terminal emulator (pyte) instead of trusting
+the program's own account of what it drew; a scripted OpenAI-compatible SSE
+server plays the model, so the tool call, the approval box and the answer arrive
+on schedule and in the same order every run. The driver writes bytes two ways --
+one at a time with a pause, and all of them in a single `write()` -- and for the
+last item that difference *is* the experiment. Nothing below was accepted until
+it was seen on the emulator's grid.
+
+**A record of a tool call shows the command** (atui `eaf13c3`). A three-line
+command was not readable and three separate things were responsible. The budgets
+were smaller than a command: `kMaxPreview` was 1000 bytes and `chat_turn.cpp`
+clipped an unknown tool's raw arguments at 200, so a script was always cut
+somewhere; both are now one budget of 4000. A cap is a byte count, so it lands
+inside a character whenever the model wrote one, and half a character on the
+screen is worse than it looks -- the transcript is also what goes back to the
+model on the next turn, so that half is corrupt text, not a ragged row;
+`dropPartialTail()` drops the character instead. The confirmation box has its own
+smaller budget, `kMaxApprovalPreview` (500), because the box has a question to
+fit under the command.
+
+The renderer folded `$ ` and the `\n  ` continuation indent into the text *before*
+wrapping it, so only the lines the command itself broke got an indent: a command
+line longer than the terminal came back to the margin on its second row and read
+as a second record, and the permission note -- wrapped the same way at four
+columns -- lost its indent mid sentence. The wrap takes the width that is left
+now, and the marker or the indent goes on every row after it. The box was the
+worst of the three: it flattened the command to one line of 200 characters and
+its body was a single string cut at the bottom, so on a 24-row terminal ten rows
+of script showed with `Allow this to run?` and the keystrokes cut off -- and a
+question that is not on the screen is not a question. It is laid out in three
+parts now, with the command giving up the rows it cannot keep. Covered by
+`tests/preview_test.cpp`, including every cap in range over 2-, 3- and 4-byte
+characters (the tail rule has four ways to be wrong and one case per shape would
+have missed three), and by `tool: call previews`, rewritten for the new contract:
+a 1500-byte command arrives whole and only a pasted file is cut.
+
+**A click in the prompt puts the caret where it landed** (atui `5bc98ca`).
+`PromptInput::handleEvent` took the focus on a mouse-down and stopped, so the
+caret stayed wherever it was: a message long enough to wrap, a click on column 6
+of the second row, and the next character went to the end of the message anyway
+-- clicking into a word to fix it is the reason a mouse is on the machine.
+`placeCaretAt()` resolves the click through `offsetAtColumn()`, the same
+whole-character column walk `caretPos()` reports, so a click lands on a character
+boundary and the right half of an ideograph resolves in front of it; coordinates
+are clipped rather than refused. Measured after: `Z` lands between `julie` and
+` kilo lima`; a click at column 58 of a 19-column row puts the caret at the end;
+the separator row above the text means the same column of its first row. A click
+in the transcript still leaves the keyboard in the prompt, checked in the same
+run.
+
+**A dialog button answers its hot key only as an Alt chord** (tvision
+`b798fdf`, atui `abd8e4b`).
+`TButton` also answered the *bare* letter during the group's post-process pass --
+the Borland rule, from when a dialog filled the screen -- and atui keeps dialogs
+in front of the prompt, so ordinary typing pressed buttons. With the confirmation
+box up, a bare `n` pressed `~N~o` and a bare `r` pressed `~R~ember`, which
+approves *and* permanently allows a shell command nobody had agreed to. The same
+clause is one keystroke from worse in the undo box, which names its buttons
+`~R~estore` (overwrite the file, no further questions) and `~D~iscard`. Measured
+after: the box survives `a d e k n o r s w y`, and Alt-Y and
+Alt-R still do what the box says they do. `Space` still presses the focused
+button, and the focused button here is `No` -- measured declining -- which is the
+safe direction and is what Space has always done in a TVision dialog. The clause
+is shared code, so the OS/2 and Windows fronts get it too; the behaviour was
+measured on the Linux front, and those two were not run.
+
+**A terminal that delimits its own pastes stops being second-guessed** (tvision
+`b755755`, atui `1a4d540`). The event queue inferred a paste from timing: three
+or more text keystrokes already in hand meant paste, and Enter counts as text in
+that rule on purpose, so that the newline a pasted block ends with stays inside
+the block. A rule that cannot tell a paste from typing charges the difference to
+typing -- three characters and a return in one read is a quick typist, an ssh
+link that coalesced a packet, a key held against auto-repeat -- and a "pasted"
+return has its key code zeroed on the way out, so the application is handed a
+newline where Enter should be and nothing says why. Measured before:
+`AAA burst` + Enter in one `write()` sat in the input line, and the same keys
+with a pause before the return went through. Terminals have been able to say
+where a paste begins since xterm 260 (DEC private mode 2004), and this library
+already asks for it and already marks the text between the markers, so the first
+`CSI 200 ~` now retires the guess. Measured after: that burst submits; a
+two-line bracketed paste still inserts without submitting; a return typed after
+that paste submits. Deliberately a *discovered* capability and not an assumption:
+a terminal that never answers `?2004h` -- the Linux console, an emulator from the
+era this project also targets -- keeps the timing rule, including the protection
+that rule exists for, so nothing there changed at all. That leaves one hole in
+plain sight, and it is the one this section found last rather than first: fast
+typing at the start of a session, before that terminal has sent any marker, can
+still lose its Enter. Only the parser that sees a marker sets the flag, so the
+Windows GUI and OS/2 PM fronts, which are not fed terminal sequences, keep the
+rule they had.
+
+One rough edge found on the way and left where it is: a paste's newline is
+dropped along with every other control byte by the prompt's insert path, so a
+multi-line paste arrives glued into one row (`first pasted linesecond pasted
+line`, measured). That drop is also what keeps a paste's own newlines from being
+read as Enter, so the two are the same rule seen from either side: ungluing them
+means telling a real paste from an inferred one, which is exactly what a front
+end without bracketed paste cannot do.
+
+Gates: self-test 230 pass, 0 fail; BC5 era sweep 248 of 248 compile clean -- the
+tvision count included, which is the check that the vendored changes are still
+BC5 sources; gate98 unchanged at 139 diagnostics in 12 files; the three Linux
+configurations build with ctest green; `tools/ow/build.sh all` still gives the
+OS/2, OS/2 PM and Windows images. The scripted model server and the pty driver
+used here were throwaways under /tmp, and both were left dead; no box was
+touched in this section.
