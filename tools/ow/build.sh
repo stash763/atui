@@ -78,6 +78,22 @@ stage_image() {
     # cp rather than mv: the cache keeps its copy, so a `clean` of the staging
     # directory costs nothing and a rebuild that relinks still overwrites.
     cp -f "$src" "$STAGE/$name/atui.exe" || return 1
+    # The load-time promise, checked where the image is made.  A Windows that is
+    # older than a name in the import table does not run the program and says so
+    # with one function's name -- which is a terrible way to read a build result,
+    # and worse from a box that is not this one.  tools/pe_imports.py reads the
+    # table and knows the floor; the story is in src/core/winlate.h.
+    #
+    # Only the PE images have the question: os2 and os2pm are LX.
+    case "$name" in
+        win|wincon)
+            if ! python3 "$ROOT/tools/pe_imports.py" --quiet --floor nt4 \
+                     "$STAGE/$name/atui.exe"; then
+                echo "  FAIL $name: the image promises more than NT 4.0 (above)" >&2
+                return 1
+            fi
+            ;;
+    esac
     echo "  staged: $STAGE/$name/atui.exe  sha256 $(sha256sum "$STAGE/$name/atui.exe" | cut -c1-16)"
 }
 
@@ -383,10 +399,20 @@ target_os2() { os2_stage_compat && build_os2_tvision && build_os2_program; }
 #    carries.  Watcom's headers answer the era defines by DECLARING LESS, and
 #    atui's MSVC-era code paths (job objects, GetFinalPathNameByHandle) are
 #    written for a toolchain whose headers have them; keeping 0x0400 would
-#    mean editing that code to say "and not Watcom" in five places to
-#    preserve a promise this image does not need to make.  What it costs is
-#    stated in the two source comments (run_command_tool.cpp,
-#    permissions.cpp): the OW image is Vista-and-up, the BC5 image stays era.
+#    mean editing that code to say "and not Watcom" in five places.
+#
+#    What that traded -- an image whose import table promised Vista, and an NT
+#    4.0 and a Windows 2000 box that would not start it -- was measured on
+#    2026-12-15 and is paid for in src/core/winlate.h: the late calls are taken
+#    by name at run time, so the headers can stay modern and the promise can
+#    stay old.  The floor is not held by that file alone: stage_image below
+#    refuses to publish an image that names something newer than NT 4.0, so
+#    0x0600 is a fact about this toolchain and no longer a fact about the
+#    images.  (Lowering the defines instead was the other road.  It would catch
+#    a late call at compile time rather than at the gate, but _WIN32_WINNT also
+#    chooses struct layouts and inline function bodies in the SDK headers, and
+#    building the images against a Windows they do not run on is how the two
+#    come to disagree quietly.  A gate that fails a build is louder.)
 #  * compat/ow/include replaces compat/bcc/include on the path and holds
 #    only the headers Watcom's own tree does not answer: <mutex>, <chrono>
 #    and <condition_variable> are "TODO" stubs in v2 (measured 2026-12-13:

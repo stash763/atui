@@ -593,6 +593,27 @@ case "${1:-}" in
     [ "$rc" != 0 ] && { echo "gui-build: tlink32 exited $rc with no message"; exit 1; }
     [ ! -f "$GUO/$base.exe" ] && { echo "gui-build: no image produced (rc $rc)"; exit 1; }
     echo "linked $GUO/$base.exe ($(wc -c < "$GUO/$base.exe") bytes)"
+    # The load-time promise, checked on the era image too, because this is the image
+    # whose whole purpose is old boxes.  It is the same check tools/ow/build.sh runs,
+    # and the era build needed it just as badly: until 2026-12-15 this image imported
+    # `SetHandleInformation` (Windows 2000) from a call site that had no era branch at
+    # all, and bc5's import library answered with a stub rather than an objection --
+    # so the file compiled, the image linked, and NT 4.0 refused to start it.
+    # src/core/winlate.h is the story; tools/pe_imports.py --floor nt4 is the gate.
+    #
+    # A host with no python gets a skipped check rather than a failed build: this
+    # route is also run natively from Git for Windows' bash (BCC_NATIVE=1), which is
+    # not guaranteed to have a python on PATH, and "the gate did not run here" has to
+    # be a different message from "the gate passed".
+    py=""; for p in python3 python; do command -v "$p" >/dev/null 2>&1 && { py="$p"; break; }; done
+    if [ -n "$py" ]; then
+        if ! "$py" "$ROOT/tools/pe_imports.py" --quiet --floor nt4 "$GUO/$base.exe"; then
+            echo "gui-build: the image promises more than NT 4.0 (names above)" >&2
+            exit 1
+        fi
+    else
+        echo "image: floor check skipped (no python on this host)"
+    fi
     # The resource is in there: the dialog caption is a UTF-16 string in the image,
     # which is a cheaper and more direct check than trusting the linker's silence.
     # `strings -el` is the precise way to say that, and Git for Windows' bash -- the
