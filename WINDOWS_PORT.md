@@ -237,6 +237,7 @@ Ordered by how much it matters.
 | **Console control events: installed, measured, withdrawn** | `src/core/signals.{h,cpp}` | `signals.cpp` excluded `_WIN32` with nothing replacing it, so the story looked like a missing `SetConsoleCtrlHandler`. One was installed on 25 Nov 2026 and taken back out the same day, because on this platform there is nothing for it to catch. Ctrl+C does not arrive: tvision clears `ENABLE_PROCESSED_INPUT` so Ctrl+C comes through as the key `0x03`, measured with the tick traced -- no handler call, no `^C` echo, no stop, ticks still at 20 Hz. it must not be read as a quit even where it does arrive, because **Ctrl+C is the copy key on Windows, OS/2 and DOS**; atui leaves exiting to Alt-X and the menu's Exit item, which post the same command, and Alt-X is measured on this console in `P4` (exit code 0, palette and buffer restored). The events that do arrive -- close, logoff, shutdown -- end the process when the handler returns, so a flag set there is never read (measured: closing the console window killed a traced atui with no stop line while ticks ran). Ctrl+Break is the one event that would work, and it is not implemented because nothing here can generate it: keyboard injection cannot synthesise Break, and no other process can attach to atui's console to ask (error 32, at any share mode). The suite says so out loud rather than being quietly smaller: POSIX registers four `signal:` tests, Windows and OS/2/DOS register one that skips and names its own reason. |
 | No `.rc`/manifest handling | `CMakeLists.txt` | OS/2 needed `tools/os2/atuipm.rc`; a Windows console app may want a manifest, and an XP build needs `SubSystem,5.01`. |
 | `.gitignore` has no Windows build dir | `.gitignore:34-35` | `atui.exe` (L12) and `*.obj` (L8) are covered; `build-msvc/` is not. |
+| **A Windows session told the model it was on OS/2** -- fixed | `src/tools/app_launch_tool.cpp` | Nothing was misdetected: `core/hostenv.cpp` said "you are running on Windows" in the same request and the image agreed with it (no `OS/2` string anywhere in the Windows binaries). The `app_launch` description's example was `C:\OS2\E.EXE` on every platform, and the path outweighed the name -- a path reads as a fact about the box, an operating system's name as something a person might be speaking loosely about. Reported 2026-12-15 as "the Windows version appears to be reporting to the LLM that it is running on OS/2". The example is the platform's own now, and two checks hold it: a self-test walking every registered tool's text, and `tools/model_text.py`, which reads the built image because a cross build ships no test suite to make the assertion from inside. The general shape is worth the row: text the model is *told* about the machine is a build artifact, and it goes stale the way those do. |
 
 No `compat/` layer is needed for MSVC -- that tree exists because Open Watcom
 ships no `<thread>`/`<mutex>`/`<chrono>`, which `src/net/sock.h:12-15` already
@@ -1931,6 +1932,26 @@ three Linux configurations with ctest green, `all` rc=0 with four images and 0 o
 logs containing `Error!`, floor gate green on all three PE images and on the probe. The long
 record is `TESTING.md` under 2026-12-15.
 
+*The same day, one layer up:* the Windows image was also telling the model it was on
+OS/2, and not through a loader this time -- `app_launch`'s description carried
+`C:\OS2\E.EXE` as its example on every platform, the one concrete path in a request
+whose system message had correctly said Windows (`32b71c7`). Two checks came out of it,
+and the second one exists because of a fact about these images that the first one
+exposed: **a cross build ships no test suite at all**, `atui.exe --self-test` answering
+"this build has no self-test suite (built with -DATUI_BUILD_TESTS=OFF)". So the in-suite
+test (`9ee0670`, no registered tool's text may name a system other than the one it was
+compiled for) covers the native builds, and `tools/model_text.py --family
+os2|windows` (`90a2c6f`) reads the shipped image instead, run in both routes beside the
+floor check above and printing its verdict on the way past. Five images pass; the
+failing side was exercised on the real files by judging a Windows image as OS/2 text,
+which names `c:windows` and `notepad` with the sentence each was found in. The standing
+consequence is the uncomfortable one: for the images that go to the old boxes, any
+assertion written only inside `--self-test` is an assertion nothing on this planet runs,
+so a claim about shipped behaviour needs a twin that reads the artifact -- the same reason
+the import floor has one. Whether to build the suite into the cross images at all is open
+question 6, and it is now a question about a gap that has been measured rather than
+suspected.
+
 ## Open questions
 
 1. Generator, runtime library, `_WIN32_WINNT` floor -- the three decisions above
@@ -1950,7 +1971,17 @@ record is `TESTING.md` under 2026-12-15.
    an answer before it can be made as strict on Windows as it is on POSIX.
 6. Should `--self-test` be extended to assert the Windows-specific behaviours we
    measure, so a regression on any host shows up as a test failure rather than a
-   remembered fact?
+   remembered fact? *Update from `P12`:* the question now has a floor under it, and a
+   lower one than expected. The cross images -- the four Watcom ones and the BC5 era
+   image, which is everything shipped to an old box -- build no suite at all:
+   `atui.exe --self-test` answers "this build has no self-test suite (built with
+   `-DATUI_BUILD_TESTS=OFF`)". So an assertion written only in `tests/` is a
+   native-build guarantee today, and what covers the shipped binaries is the family of
+   checks that read the artifact from outside (`tools/pe_imports.py` for the load-time
+   promise, `tools/model_text.py` for the text the model is told). Extending
+   `--self-test` is therefore two questions: writing the assertions, and getting
+   `tests/selftest.cpp` to compile under `wpp386` and BC5 at all -- the second has not
+   been tried, which is why the artifact checks were built first.
 7. Where does a Windows 3.1 build run for real? The network path is measured against
    Windows 10's own 16-bit winsock, which answers Winsock 1.1 and is not the stack a
    3.x machine would give -- Trumpet's async select, its blocking-call behaviour and
