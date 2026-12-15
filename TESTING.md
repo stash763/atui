@@ -8816,3 +8816,125 @@ caption -- and, because rc=0 is exactly what this section's own finding says is 
 enough, all 753 per-file compile and link logs in the cache were grepped for
 `Error!` and none contains one. Both trees committed and pushed; nothing left
 running.
+
+## 2026-12-14 -- the console stops repainting what it did not change, and the bar learns the prompt grew
+
+Two reports came back from the Windows fronts: the console image flickers while an
+answer streams, and the GUI image's response scroll bar sits on top of the prompt's
+right edge once the prompt grows. Both were real, both were in the driver that draws
+them, and neither is on OS/2 -- which turned out to be the clue in both cases, because
+OS/2 has the code the Windows fronts were missing.
+
+**What "flickers" is measurable as, before anything was changed.** A grid cannot show a
+flash: by the time the emulator is read, the text is already there. The wire can, so
+`tools/pty` learned to count (`918207d`): `drive.py --record FILE` keeps a case's raw
+output beside its grid, `traffic(label, secs)` reports bytes, reads and B/s for a window
+a scenario names, `cases/stream.py` measures while an answer arrives and again with
+nothing happening, and `MODEL_CHUNK_MS` / `MODEL_REPEAT` slow the scripted model down --
+both defaulting to what every run has always been given, so no earlier measurement
+moves. `tools/pty/blankfill.py` then reads a recording and counts the thing the flicker
+*is*: the classic writer draws a view by filling it with background and writing the text
+over it, so a run of blanks with text written back over the same cells is two screen
+states, and two screen states per character is a flash.
+
+| the stream case, `MODEL_REPEAT=6 MODEL_CHUNK_MS=60` | streaming | idle | blank runs | blank-then-text |
+|---|---|---|---|---|
+| `hardwrvr.cpp` at HEAD, forwarding | 43,880 B/s | 2,499 B/s | 2,373 | 620 |
+| the same driver with a shadow | 17,117 B/s | **0 B/s** | 720 | 7 |
+| the Linux front, same scenario | 10,104 B/s | 139 B/s | -- | -- |
+
+Four thousand one hundred and sixty-six reads in those four seconds became twelve
+hundred and one -- the same fact seen from the harness end of the pty, which is where
+this box can look. The 620 pairs went to 7. **Wine's console is the instrument here and
+never a substitute for the box: it measures what the program pushes, not what a person
+sees**, so the claim this supports is "the program no longer sends the blank state",
+which is the mechanism, and the claim it does not support is "nobody on a real Windows
+machine perceives a flash". The remaining distance to Linux is encoding per run -- the
+modern front batches attributes across a row, the classic one writes runs out of the
+shadow -- and not a second screen state.
+
+**The console driver now remembers what the console holds** (tvision `e7afda2`).
+`screenWrite()` no longer forwards: it diffs against a shadow and marks runs dirty, and
+`flushCells()` is the only place cells reach the screen, once per frame, from
+`waitForEvents()` where a frame ends and from `redrawScreen()` where atui asks for the
+picture back. `clearScreen()` records what it really wrote -- spaces in the default
+attribute -- instead of forgetting it, so a frame that clears and repaints costs the text
+only; `setScreenMode`, `setUpConsole`, `restoreConsole`, and a flush that finds the size
+it drew for is not the size on screen all drop the shadow, because a moved cell is not
+the cell that was written. An unknown cell is char 0 in attribute 0xFF, is never written
+out (it is not part of anybody's picture), and is sent rather than suppressed when the
+application asks for it, so the one direction this can be wrong in costs bytes and not
+pixels. `clearScreen()` and `flushScreen()` moved out of `hardware.h`, where they were
+inline and could not be told anything, into the driver that now has a state to keep.
+This is not a new idea in this tree: `hardwvos2.cpp` does exactly this for OS/2, cites
+the same symptom in its own comment, and records 0 B/s idle there for exactly the reason
+the number above is 0 here; `source/platform/hardware.cpp` does it for every modern
+front, which is why the Linux front never looked like this.
+
+**The caret waits with the cells, and that is a rule and not an accident.** It is
+written last, after every run, because writing cells moves the console cursor as a side
+effect, and the order that leaves the screen showing what the frame meant is cells then
+caret. It is *not* gated on there being dirty cells -- a frame that only moves the caret
+is ordinary, a dialog coming up hides it, a prompt moves it without redrawing anything.
+The first version of this change had an early return above the whole flush for want of
+dirty cells, and the pty harness caught it exactly: every step of the caret walk
+reported the same cell, `row 13 col 3` for home and end and each arrow, where the fixed
+driver reports `home -> row 12 col 1`, `up -> row 12 col 2`, `end -> row 13 col 3`. That
+is the instrument earning its keep -- a dropped caret is invisible in a grid of the text
+and unmistakable in a walk that is supposed to move.
+
+**The other stranded frame:** the run loop does not come back round to
+`waitForEvents()` on the way out of the event that ends the program, so whatever the last
+frame drew would have stayed in a buffer nobody was going to show again.
+`restoreConsole()` flushes before it hands the screen back. `hardwvos2.cpp` deliberately
+does *not*, and correctly: that front's hand-back emits its own clear and leaves the
+alternate screen, so nothing drawn is meant to survive, while this one switches to a
+buffer that in the ordinary case is the one the shell goes on printing into.
+
+**The GUI bar was docked in two places and growth was not one of them** (tvision
+`dea1f23`). The bar is a child of the frame, docked by hand, in the constructor and in
+`WM_SIZE`. Growing the prompt is neither: `entryGrowTo_()` moved the entry and called
+`applyClientSize()`, which returns as soon as it decides the *grid* has not changed --
+and a strip grow that does not cross a cell boundary changes no row while still moving
+the bottom of the page -- so the bar kept the height it was built with, and being a
+sibling created after the entry, it won every argument about the right edge. PM does not
+have the hole because growth there is a `WM_SIZE` to the group whose handler retiles the
+page, and its bar is a child of the page. `P10` said the windowed front cannot be driven
+until someone rebuilds the injector; someone rebuilt it, and it was not the hard part --
+`tools/bcc/entrydrive.cpp` compiles clean in one pass with `wpp386 -bt=nt` and links
+against user32, so `entrydrive.exe` exists here now and the front is measurable. The same
+paste, asked of both images:
+
+| | entry | bar | verdict |
+|---|---|---|---|
+| before the fix | h19 -> h32, top 312 | 17x325, unchanged | 13 px of bar over the prompt's rows |
+| after the fix | h19 -> h32, top 312 | 17x325 -> 17x312 | bar bottom on the entry's top |
+| after clearing it | h32 -> h19, top 325 | 17x312 -> 17x325 | the other direction too |
+| after `framesize 800 500` | top 415 | 17x415 | and a resize still agrees |
+
+Clearing the field with `entrydrive set` does not shrink it and never did -- `WM_SETTEXT`
+does not notify `EN_CHANGE`, which entrydrive's own comment already records as the
+difference a growth engine has to know about -- so the shrink row above was measured by
+typing two hundred backspaces, which is the path a hand actually takes. This is wine's
+window manager and wine's scrollbar control: the geometry is this front's own arithmetic,
+and the numbers are the kind compared between hosts before, but a real Windows still
+owns the pixels, and a visible overlap is the sort of thing a real GDI can settle
+differently at another DPI.
+
+**What was not tested, and why not.** The five wincon walks run and pass (answer, both
+cards, dialog keys twice), and the caret walk runs with the CJK steps showing the front's
+own documented `?` behaviour rather than double-width arithmetic; `click` and `paste` are
+still excluded for the reasons measured last section -- wine decodes an SGR mouse press as
+Alt-chords, and there is no terminal to bracket a paste in. The self-test suite is not in
+any era image, because `tests/` is C++11 and no era compiler builds it, so nothing here
+says the core's behaviour changed: the shadow is entirely below the drawing layer, and the
+grids are the evidence that the same cells arrive. Perception on real hardware remains
+unmeasured, as said above: this box can count bytes and cannot count what a person sees.
+
+Gates, all after both fixes: era sweep 248 of 248 compile clean (and the file compiles
+for OS/2 too, where the driver's own `__NT__` guard excludes it, which is the trap last
+section fell into); gate98 unchanged at 139 diagnostics in 12 files; the three Linux
+configurations build with ctest green; `tools/ow/build.sh all` rc=0 with four images, and
+all 759 per-file logs in the object cache grepped for `Error!` with none containing one,
+because the last section established that rc=0 is not a build. Both trees committed and
+pushed; nothing left running, and no window left on the desktop.

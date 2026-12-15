@@ -1799,6 +1799,12 @@ the same hole, and the same one-line rule closes it. The GUI half is compiled an
 linked and *not measured* -- driving that front needs `P7`'s injector, and until
 someone rebuilds it the claim is "same code path, same fix", which is not a
 measurement.
+*Update from `P11`*: someone rebuilt it -- `wpp386 -bt=nt` compiles
+`tools/bcc/entrydrive.cpp` clean in one pass and it links against user32 -- and the
+windowed front has been driven since, for geometry. What has *not* changed is the half
+this line is about: what the injector sends reaches the field as `WM_CHAR` and
+`EM_REPLACESEL` at the control, which is not the driver's own event conversion, so the
+GUI keystroke-text claim is still "same rule, same code path" and not a measurement.
 
 The instrument is `tools/pty` with `FRONT=wincon` -- the same pty kit, the same
 seven walks, the same scripted model, and a Windows console program behind wine
@@ -1832,6 +1838,43 @@ cache, and with all 753 per-file logs in that cache checked for `Error!` rather 
 the exit code being taken on trust, which is a gate this phase had to add after it
 was fooled by the exit code once. The record of the pass, with the grids and the
 exclusions, is `TESTING.md` under 2026-12-14.
+
+**P11 -- the two fronts that had not been given the anti-flicker code, and a bar that had
+not been told the page got shorter.** Two reports from Windows screens, both real, both
+in the driver that draws them, and neither reproducible on OS/2 -- which was the clue
+both times, because OS/2 already has the code the Windows fronts were missing.
+
+The console image flickered while an answer streamed because `hardwrvr.cpp` forwarded
+every cell it was handed to `WriteConsoleOutput`, and the classic writer does not diff:
+it fills a view with background and writes the text over it, so a pass-through driver
+puts two states on the screen per repaint and the first one is blank. The driver keeps a
+shadow now, flushes it once per frame, and sends the difference -- measured on the same
+scenario with the scripted model slowed, 43,880 B/s to 17,117 B/s while the answer
+arrives and 2,499 B/s to **nothing at all** while idle, against the Linux front's 10,104
+and 139, with the blank-run-immediately-refilled pairs in the raw recordings down from
+620 to 7 (`e7afda2`). The instrument for that is `tools/pty` counting bytes rather than
+cells, because a grid cannot show a flash and the wire can (`918207d`); wine's console is
+the instrument and measures what is pushed, never what a person perceives, and the claim
+stops there. What is left above Linux is encoding per run, not a second screen state.
+
+The GUI image's response bar overlapped the prompt's right edge once the prompt grew,
+because the bar is a child of the frame docked by hand -- in the constructor and in
+`WM_SIZE` -- and growing the strip is neither, while `applyClientSize()`, where the bar
+might have been re-docked by accident, returns before that whenever the row count is
+unchanged. Being a sibling created after the entry, an out-of-date bar wins the right
+edge (`dea1f23`). `P10`'s caveat that this front cannot be driven until someone rebuilds
+the injector is retired: `tools/bcc/entrydrive.cpp` compiles clean in one pass with
+`wpp386 -bt=nt` and links against user32, and with it the fix is a pair of rects asked of
+both images -- entry h19 to h32 with its top at 312, bar 17x325 unchanged and 13 px of it
+over the prompt before, bar 17x312 with its bottom on the entry's top after, and the same
+agreement after clearing the field by typing and after a window resize. Wine's window
+manager and wine's scrollbar control, so a real Windows still owns the pixels.
+
+Gates after both: era sweep 248 of 248, gate98 unchanged at 139 diagnostics in 12 files,
+three Linux configurations with ctest green, `all` rc=0 with four images and 0 of 759
+per-file logs containing `Error!`, and the five wincon walks passing. The long record,
+including the two bugs this change had in it before the caret walk showed them, is
+`TESTING.md` under 2026-12-14.
 
 ## Open questions
 
