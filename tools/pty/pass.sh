@@ -141,17 +141,19 @@ run_case() {
     echo "=== $name (${rows}x${cols}) -> $OUT/$name.txt"
     ATUI_CONFIG="$RUN/atui.ini" "$PY" "$HERE/drive.py" "$BINARY" \
         --rows "$rows" --cols "$cols" --scenario "$f" --args "$ARGS" \
+        --record "$OUT/$name.raw" \
         > "$OUT/$name.txt" 2>&1
     local rc=$?
     if [ $rc -ne 0 ]; then
         echo "  INSTRUMENT: drive.py exited $rc; head of its output:"
         head -3 "$OUT/$name.txt" | sed 's/^/  /'
-    elif ! grep -q '^=== ' "$OUT/$name.txt"; then
-        # A run that printed no grid measured nothing, and an empty file next to
-        # a zero exit status is how that gets believed.
-        echo "  INSTRUMENT: no grid printed -- nothing was measured"
+    elif ! grep -q -E '^=== |^--- ' "$OUT/$name.txt"; then
+        # A run that printed no grid and no measurement measured nothing, and an
+        # empty file next to a zero exit status is how that gets believed.
+        echo "  INSTRUMENT: nothing printed -- no grid, no numbers"
     fi
-    grep -m 4 '^=== ' "$OUT/$name.txt" | sed 's/^/  /'
+    # The `---` lines are results too: stream.py's whole answer is its byte counts.
+    grep -m 8 -E '^=== |^--- ' "$OUT/$name.txt" | sed 's/^/  /'
 }
 
 for c in "${case_want[@]}"; do
@@ -160,6 +162,7 @@ for c in "${case_want[@]}"; do
         click|caret)       run_case "$c" 14 60 ;;
         paste)             run_case "$c" 16 64 ;;
         dlgkeys*)          run_case "$c" 20 70 ;;
+        stream)            run_case "$c" 24 80 ;;
         *)                 run_case "$c" 24 80 ;;
     esac
 done

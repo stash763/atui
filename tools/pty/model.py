@@ -21,12 +21,22 @@ different answers, which measures nothing (the same reason as
 `tools/fake_stream.py`).  Everything else is a 404.
 """
 import json
+import os
 import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8123
+
+# Two knobs for the one case that measures a stream instead of a screen, and both
+# default to what every other case has always been given: an answer 256 characters
+# long, arriving in 40-byte chunks 10 ms apart, is over in 70 ms, which is a window
+# too short to count bytes in.  `MODEL_CHUNK_MS` slows the arrival and
+# `MODEL_REPEAT` makes the answer longer; nothing else sets them, so a plain
+# tools/pty/pass.sh run is byte-for-byte the run it always was.
+CHUNK_MS = int(os.environ.get("MODEL_CHUNK_MS", "10"))
+REPEAT = int(os.environ.get("MODEL_REPEAT", "1"))
 
 # Three lines of shell, the third longer than any terminal, so a card has to
 # wrap one of its lines and keep the indent on the next.
@@ -52,7 +62,7 @@ def sse(handler, payloads):
     for p in payloads:
         handler.wfile.write(b"data: " + p.encode() + b"\n\n")
         handler.wfile.flush()
-        time.sleep(0.01)
+        time.sleep(CHUNK_MS / 1000.0)
     handler.wfile.write(b"data: [DONE]\n\n")
     handler.wfile.flush()
 
@@ -95,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         payloads = [json.dumps({"choices": [{"index": 0, "delta": {"content": p}}]})
-                    for p in re.findall(".{1,40}", ANSWER, re.S)]
+                    for p in re.findall(".{1,40}", ANSWER * REPEAT, re.S)]
         payloads.append(json.dumps(
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
         sse(self, payloads)

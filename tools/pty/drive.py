@@ -67,6 +67,8 @@ def main(argv=None):
     # the same emulator, which is how the Windows front gets measured at all.
     ap.add_argument("--args", default="",
                     help="arguments for the program (one shell-quoted string)")
+    ap.add_argument("--record", default="",
+                    help="dump the program's raw output bytes to FILE")
     a = ap.parse_args(argv)
     if not a.scenario:
         sys.exit("no scenario: --scenario FILE (or SCENARIO=FILE)")
@@ -75,15 +77,27 @@ def main(argv=None):
     # locals: the case calls back into click()/resize() and run() reads the
     # module-level `scenario` it set.
     exec(compile(open(a.scenario).read(), a.scenario, "exec"), globals())
-    run(a.binary, shlex.split(a.args))
+    run(a.binary, shlex.split(a.args), a.record)
 
 
 fd = None
 screen = None
 
+# What the program has written at us, in bytes, and where to dump it.  This is a
+# measurement and not a curiosity: "the console front flickers while an answer
+# streams" is a claim about how much of the screen it pushes and how often, and
+# bytes on the wire is the part of that this box can count (it is how the OS/2
+# driver's shadow was justified in the first place -- TESTING.md 2026-12-09).
+# `--record FILE` keeps the raw stream next to the grid so a claim about what
+# arrived can be re-checked without running the program again.
+fed_bytes = 0
+fed_reads = 0
+recorded = None
+
 
 def pump(total=0.4):
     """Read whatever the program writes for `total` seconds into the emulator."""
+    global fed_bytes, fed_reads
     t0 = time.time()
     while True:
         left = total - (time.time() - t0)
@@ -98,7 +112,27 @@ def pump(total=0.4):
             return
         if not d:
             return
+        fed_bytes += len(d)
+        fed_reads += 1
+        if recorded:
+            recorded.write(d)
         stream.feed(d)
+
+
+def traffic(label, secs, slice=0.5):
+    """Pump for `secs` and report what arrived: bytes, reads, and per second.
+
+    A scenario calls this from a ("do", ...) step to measure a window of output,
+    which is the only way to ask "how much does this front push while an answer
+    streams" without believing the program's own idea of a frame."""
+    b0, r0 = fed_bytes, fed_reads
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        pump(slice)
+    took = time.time() - t0
+    print("--- %s: %d bytes in %d reads over %.1f s = %d B/s"
+          % (label, fed_bytes - b0, fed_reads - r0, took,
+             (fed_bytes - b0) / took if took else 0))
 
 
 def show(label):
@@ -133,12 +167,14 @@ def click(col, row, steps=None):
     return out
 
 
-def run(binary, extra=()):
-    global fd, screen, stream
+def run(binary, extra=(), record=""):
+    global fd, screen, stream, recorded
     if not scenario:
         # An instrument that measures nothing must not look like a pass: this
         # silently produced seven empty grids once.
         sys.exit("the scenario set no steps -- check it assigns `scenario`")
+    if record:
+        recorded = open(record, "wb", buffering=0)
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
@@ -170,6 +206,12 @@ def run(binary, extra=()):
             show(arg)
     os.write(fd, b"\x03")
     pump(0.2)
+    # Totalled here rather than per case: the number that matters for a flicker
+    # claim is what one answer costs the screen, and that is a difference between
+    # two counters, not a property of a grid.
+    print("--- total: %d bytes in %d reads from the program" % (fed_bytes, fed_reads))
+    if recorded:
+        recorded.close()
     try:
         os.kill(pid, 15)
     except Exception:
