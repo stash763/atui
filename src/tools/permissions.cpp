@@ -51,6 +51,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+// The one call this file makes that is newer than the Windows it has to start on:
+// resolved by name, so `GetFinalPathNameByHandleA` never reaches the import table.
+// See that file for why a call behind a successful link is not a safe call.
+#include "core/winlate.h"
 #endif
 
 namespace atui {
@@ -205,14 +209,27 @@ bool finalPathOf( const std::string &path, std::string &out )
     // answer, and the limit it implies -- a junction on the way to the project is
     // not seen through -- is the pre-Vista reality, not a hole in this file.
     //
-    // Open Watcom takes the branch below: v2 names the call behind
-    // `_WIN32_WINNT >= 0x0600`, and the OW build passes that WINVER, which is
-    // the image promising Vista and up in exchange for real reparse resolution
-    // (see the matching note on run_command_tool.cpp's job-object branch).
+    // Open Watcom used to take the branch below and, with it, the promise: v2
+    // names the call behind `_WIN32_WINNT >= 0x0600`, the OW build passed that
+    // WINVER, and the image said "Vista or later" in its import table -- which
+    // Windows 2000 read as its answer, in a dialog naming the function, on
+    // 2026-12-15.  The branch below now resolves the call by name, so the promise
+    // is the system's and not the header's: Vista and on get real reparse
+    // resolution, and everything before it gets the same answer as the era build.
     (void) path;
     (void) out;
     return false;
 #else
+    // Asked for before anything is opened: on a Windows older than Vista there is
+    // nothing to ask, and the handle would be opened only to find that out.
+    typedef atui::core::late::GetFinalPathNameByHandleFn FinalPathNameByHandle;
+    static void* slot = 0;
+    FinalPathNameByHandle finalPath =
+        (FinalPathNameByHandle) atui::core::late::cached( slot,
+                                                          "GetFinalPathNameByHandleA" );
+    if( finalPath == 0 )
+        return false;         // the pre-Vista answer, and the callers are built for it
+
     const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE h = ::CreateFileA( path.c_str(), 0, share, 0, OPEN_EXISTING, 0, 0 );
     if( h == INVALID_HANDLE_VALUE )
@@ -225,7 +242,9 @@ bool finalPathOf( const std::string &path, std::string &out )
         if( h == INVALID_HANDLE_VALUE ) return false;
     }
     char buf[ 4096 ];
-    const DWORD n = ::GetFinalPathNameByHandleA( h, buf, sizeof buf, 0 );
+    // dwFlags 0 is VOLUME_NAME_DOS with no FileOpenName normalization: the drive
+    // letter form, which is what fromFinalPathForm() strips the `\\?\` of.
+    const DWORD n = finalPath( h, buf, sizeof buf, 0 );
     ::CloseHandle( h );
     if( n == 0 || n >= sizeof buf ) return false;
     out = fromFinalPathForm( std::string( buf, n ) );

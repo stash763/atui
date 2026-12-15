@@ -36,6 +36,7 @@
 #include <sys/wait.h>
 #elif defined(_WIN32)
 #define ATUI_SPAWN_WIN32 1
+#include "core/winlate.h"   // the job object calls, by name: see runCaptured()
 #else
 #define ATUI_POPEN( cmd, mode )  _popen( ( cmd ), ( mode ) )
 #define ATUI_PCLOSE( p )         _pclose( ( p ) )
@@ -348,7 +349,13 @@ ChildResult runCaptured( const std::string &shellCmd,
     // The read end must not be inherited.  It is not only tidiness: a handle the
     // child holds open is a writer's half of a pipe that never ends, and the drain
     // below waits for the last writer to go.
-    ::SetHandleInformation( readEnd, HANDLE_FLAG_INHERIT, 0 );
+    //
+    // How it is done is a question about the Windows, not about the compiler, and
+    // the direct way (`SetHandleInformation`) is a Windows 2000 call: naming it in
+    // the import table meant the image would not start on NT 4.0 at all.  See
+    // core/winlate.h; its fallback is a non-inheritable duplicate made with
+    // DuplicateHandle, which is as old as NT and arrives at the same place.
+    readEnd = atui::core::late::makeNonInheritable( readEnd );
 
     // stdin is NUL, as on POSIX: a command reading input from a session where the
     // input is a model's decision is the classic way a tool call never comes back,
@@ -423,27 +430,58 @@ ChildResult runCaptured( const std::string &shellCmd,
     // takes the fallback path that was written for that, and says so here rather
     // than in a test that would only be able to report it as a failure.
     //
-    // Open Watcom takes the branch below instead, and this is the one place the
-    // two Windows images differ by promise rather than by toolchain: the OW
-    // build passes _WIN32_WINNT=0x0600 (v2 names the job API behind
-    // `#if (_WIN32_WINNT >= 0x0500)`, winbase.h:2663, measured 2026-12-13), so
-    // its image imports the job functions statically and will not load on a
-    // Windows that lacks them.  That is what the branch was written for --
-    // Watcom here is the modern toolchain case, same as MSVC -- but it is a
-    // fact about the image, not an accident of the headers.
+    // Open Watcom took the branch below until 2026-12-15, and that was the one
+    // place the two Windows images differed by promise rather than by toolchain:
+    // the OW build passes _WIN32_WINNT=0x0600 (v2 names the job API behind
+    // `#if (_WIN32_WINNT >= 0x0500)`, winbase.h:2663, measured 2026-12-13), so its
+    // image imported the job functions statically and would not start on a Windows
+    // without them.  That is what it was written for -- Watcom here is the modern
+    // toolchain case, same as MSVC -- but the promise was the image's, and an NT
+    // 4.0 read it literally: `AssignProcessToJobObject`, and no program.
+    //
+    // So the branch below now asks for the three calls by name.  The behaviour is
+    // unchanged on any Windows that has them, and on the one that does not this
+    // lands on the fallback `inJob` was invented for: the command is killed, the
+    // tree is not, and the tests report the difference rather than hiding it.
     const HANDLE job = 0;
     const bool inJob = false;
 #else
-    HANDLE job = ::CreateJobObjectA( 0, 0 );
+    // Resolved, not imported: see core/winlate.h for why a call this file makes
+    // unconditionally is a load-time promise this image cannot make.
+    typedef HANDLE (WINAPI *CreateJobObjectFn)( LPSECURITY_ATTRIBUTES, LPCSTR );
+    typedef BOOL (WINAPI *SetInformationJobObjectFn)( HANDLE, JOBOBJECTINFOCLASS,
+                                                      LPVOID, DWORD );
+    typedef BOOL (WINAPI *AssignProcessToJobObjectFn)( HANDLE, HANDLE );
+
+    static void* createSlot = 0;
+    CreateJobObjectFn createJob =
+        (CreateJobObjectFn) atui::core::late::cached( createSlot, "CreateJobObjectA" );
+
+    HANDLE job = 0;
     bool inJob = false;
-    if( job )
+    if( createJob != 0 )
     {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
-        ::ZeroMemory( &limits, sizeof( limits ) );
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        inJob = ::SetInformationJobObject( job, JobObjectExtendedLimitInformation,
-                                           &limits, sizeof( limits ) ) &&
-                ::AssignProcessToJobObject( job, pi.hProcess );
+        job = createJob( 0, 0 );
+        if( job )
+        {
+            static void* setSlot = 0;
+            static void* assignSlot = 0;
+            SetInformationJobObjectFn setInfo =
+                (SetInformationJobObjectFn) atui::core::late::cached(
+                    setSlot, "SetInformationJobObject" );
+            AssignProcessToJobObjectFn assign =
+                (AssignProcessToJobObjectFn) atui::core::late::cached(
+                    assignSlot, "AssignProcessToJobObject" );
+            if( setInfo != 0 && assign != 0 )
+            {
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+                ::ZeroMemory( &limits, sizeof( limits ) );
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                inJob = setInfo( job, JobObjectExtendedLimitInformation,
+                                 &limits, sizeof( limits ) ) &&
+                        assign( job, pi.hProcess );
+            }
+        }
     }
 #endif
     ::ResumeThread( pi.hThread );
@@ -504,8 +542,17 @@ ChildResult runCaptured( const std::string &shellCmd,
 #if defined( __BORLANDC__ )
         ::TerminateProcess( pi.hProcess, 1 );      // no job object: see above
 #else
-        if( inJob ) ::TerminateJobObject( job, 1 );
-        else        ::TerminateProcess( pi.hProcess, 1 );
+        // TerminateJobObject belongs to the same Windows 2000 family as the calls
+        // that made the job, so it is asked for the same way (core/winlate.h).
+        // Without it -- or without a job, which on NT 4.0 is the same news -- the
+        // kill is the one this file fell back to before jobs existed at all.
+        typedef BOOL (WINAPI *TerminateJobObjectFn)( HANDLE, UINT );
+        static void* termSlot = 0;
+        TerminateJobObjectFn termJob =
+            (TerminateJobObjectFn) atui::core::late::cached( termSlot,
+                                                             "TerminateJobObject" );
+        if( inJob && termJob != 0 ) termJob( job, 1 );
+        else                        ::TerminateProcess( pi.hProcess, 1 );
 #endif
 
         // What it printed before it was stopped is usually the answer to why.
