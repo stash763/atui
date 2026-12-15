@@ -85,15 +85,38 @@ stage_image() {
     # table and knows the floor; the story is in src/core/winlate.h.
     #
     # Only the PE images have the question: os2 and os2pm are LX.
+    local family=""
     case "$name" in
         win|wincon)
+            family=windows
             if ! python3 "$ROOT/tools/pe_imports.py" --quiet --floor nt4 \
                      "$STAGE/$name/atui.exe"; then
                 echo "  FAIL $name: the image promises more than NT 4.0 (above)" >&2
                 return 1
             fi
             ;;
+        os2|os2pm) family=os2 ;;
     esac
+    # The model-visible text, checked in the same place for the same reason: a
+    # tool's description is the model's idea of the operating system it is working
+    # in, and on these images nothing checks it from the inside, because a cross
+    # build ships no test suite at all (measured: `atui.exe --self-test` answers
+    # "this build has no self-test suite").  What it caught on 2026-12-15 was an
+    # `app_launch` example of `C:\OS2\E.EXE` in a Windows image, which made the
+    # model answer for OS/2; the unit test with the same assertion, and the reason
+    # the marks are what they are, are in tools/model_text.py.
+    if [ -n "$family" ]; then
+        if ! text_out=$(python3 "$ROOT/tools/model_text.py" --family "$family" \
+                             "$STAGE/$name/atui.exe" 2>&1); then
+            echo "  FAIL $name: its text belongs to the other platform:" >&2
+            printf '%s\n' "$text_out" | sed 's/^/    /' >&2
+            return 1
+        fi
+        # Printed on the way past, and not swallowed: an image whose audit leaves
+        # no line is indistinguishable from an image that was never audited, which
+        # is the lesson the object-count rule in this file was written from.
+        printf '  %s\n' "${text_out#"$STAGE/$name/atui.exe": }"
+    fi
     echo "  staged: $STAGE/$name/atui.exe  sha256 $(sha256sum "$STAGE/$name/atui.exe" | cut -c1-16)"
 }
 

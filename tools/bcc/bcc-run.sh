@@ -611,8 +611,22 @@ case "${1:-}" in
             echo "gui-build: the image promises more than NT 4.0 (names above)" >&2
             exit 1
         fi
+        # And its model-visible text: this route builds a Windows image, and the
+        # bug that check exists for was a Windows image whose tool text named OS/2.
+        # The era image is the one a person carries to the oldest box, which is
+        # exactly when an answer that has been describing the wrong system for
+        # forty messages stops being amusing.  It prints what it found on the way
+        # past, for the same reason the floor check above does: a check that leaves
+        # no line cannot be told apart from a check that did not run.
+        if ! text_out=$("$py" "$ROOT/tools/model_text.py" --family windows \
+                            "$GUO/$base.exe" 2>&1); then
+            echo "gui-build: the image's text belongs to the other platform:" >&2
+            printf '%s\n' "$text_out" | sed 's/^/    /' >&2
+            exit 1
+        fi
+        printf '  %s\n' "${text_out#"$GUO/$base.exe": }"
     else
-        echo "image: floor check skipped (no python on this host)"
+        echo "image: floor and model-text checks skipped (no python on this host)"
     fi
     # The resource is in there: the dialog caption is a UTF-16 string in the image,
     # which is a cheaper and more direct check than trusting the linker's silence.
