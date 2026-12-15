@@ -131,11 +131,19 @@ LATE = {
 # DLLs whose presence is the question rather than any name inside them.  These
 # are printed as questions and do not fail the gate, because the answer is a
 # property of the box and not of the image.
+#
+# ws2_32.dll is NOT one of them, by decision rather than by measurement: every
+# 32-bit target this project supports has Winsock 2 (stated 2026-12-15), so the
+# import is a requirement and not a question -- a 32-bit box without it is out of
+# scope, and Winsock 1.1 is a 16-bit release's problem.  Note that the two
+# Windows images ask for it differently and both are right: the Watcom images
+# import the 14 socket names from WS2_32.DLL, and the Borland era image imports
+# the same 14 from WSOCK32.DLL, because BC5's import32.lib binds those names to
+# wsock32 before the linker reaches ws2_32.lib (measured, and recorded in
+# tools/bcc/bcc-run.sh's BCC_NET note).  wsock32.dll is present wherever Winsock
+# 2 is, as the compatibility layer, so the era image starts on the same boxes --
+# it just asks the older question.
 DLL_QUESTIONS = {
-    "WS2_32.DLL": ("nt4", "Winsock 2.  Windows 2000 ships it; an NT 4.0 box "
-                          "only has it with the Winsock 2 update (IE4-era "
-                          "redistribution), so whether this image starts there "
-                          "is that box's answer and not one this file can give"),
     "SHLWAPI.DLL": ("nt4", "comes with IE4; not in a vanilla NT 4.0"),
     "COMCTL32.DLL": ("nt4", "version 4.71+ comes with IE4/DirectX; a vanilla NT "
                             "4.0 has comctl32 3.0, which is a different set of "
@@ -298,7 +306,13 @@ def main(argv):
         if quiet:
             continue
         for dll in sorted(table):
-            if only and dll not in only:
+            # Match with or without the extension: the names a person copies out of
+            # the table above are "ws2_32" and the keys in the image are
+            # "WS2_32.DLL", and a filter that silently matches nothing is worse than
+            # one that complains (measured: `--only wsock32' printed no DLL section
+            # at all, which reads like an image with no sockets).
+            base = dll.split( "." )[0]
+            if only and dll not in only and base not in only:
                 continue
             print("  %s (%d)" % (dll, len(table[dll])))
             names = sorted(table[dll])

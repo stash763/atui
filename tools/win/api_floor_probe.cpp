@@ -50,9 +50,19 @@
                                            file is not seen through, and
                                            containment is decided on the path
                                            that was written.
-     ws2_32 absent                      -- the image does not start at all, since
-                                           it is imported by name: the answer is to
-                                           build the image without network.
+     ws2_32 absent                      -- not a case atui caters for: every
+                                            32-bit target has Winsock 2 (decided
+                                            2026-12-15), so this box is out of
+                                            scope and the answer is not to build
+                                            without network.  Winsock 1.1 belongs
+                                            to the 16-bit release.  Printed
+                                            anyway, because "ws2_32.dll not
+                                            found" is a real dialog and this is
+                                            where a person reading this file
+                                            would look.  The era image asks the
+                                            same 14 names of wsock32.dll, which
+                                            is present wherever Winsock 2 is, as
+                                            the compatibility layer.
 */
 
 #include <stdio.h>
@@ -244,7 +254,9 @@ int main( int argc, char** argv )
                 again == 0 ? "still absent" : "PRESENT -- resolver is wrong" );
     }
 
-    printf( "the DLLs an old box may not have:\n" );
+    // ws2_32 is on this list as a diagnostic, not as an open question: Winsock 2 is
+    // required of every 32-bit target, so "absent" means the box is out of scope.
+    printf( "the DLLs an old box may not have (ws2_32 absent means out of scope):\n" );
     reportDll( "ws2_32" );
     reportDll( "shlwapi" );
     reportDll( "comctl32" );
