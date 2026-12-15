@@ -1402,6 +1402,77 @@ int test_tool_schemas_are_json()
     return 0;
 }
 
+// Tool text is the model's idea of the machine it is sitting on, so a description
+// that names another operating system is not a cosmetic slip.  Reported on
+// 2026-12-15: a Windows session described `app_launch` with `C:\OS2\E.EXE`, and the
+// model answered for OS/2 -- while the host brief in the same request said Windows
+// and lost, because a concrete path reads as a fact about the box and a name does
+// not.
+//
+// What runs here is what is registered, so it says something different on every
+// platform instead of reading the source.  It cannot cover the cross images, which
+// are built with no test suite at all (measured: the Watcom images answer "this
+// build has no self-test suite"), so tools/model_text.py reads their text from
+// outside as part of staging, and fails an image whose description belongs to the
+// other family.  Two deliberate allowances below.  `Windows` is allowed on OS/2,
+// because Presentation Manager calls its windows windows and its message names are
+// `WM_*`, and its paths are drive-lettered too; the `C:\WINDOWS` and `notepad` lines
+// are what hold that side.  And contrastive text is allowed -- the OS/2
+// `run_command` description says "NOT a POSIX sh" on purpose -- so the list is names
+// of systems, not names of syntaxes.
+int test_tool_text_names_its_own_platform()
+{
+    atui::tools::registerDefaults();
+    const std::vector<atui::tools::Tool *> &all =
+        atui::tools::ToolRegistry::instance().all();
+    if( all.empty() )
+        return -1;
+
+    // Which side of the `#if` this binary and the text it carries were compiled
+    // on: the same macros the descriptions use, so the test is asking about the
+    // branch that was actually built rather than about a second opinion on it.
+#if defined( __OS2__ )
+    const bool onOs2 = true, onWindows = false, onUnix = false;
+#elif defined( _WIN32 )
+    const bool onOs2 = false, onWindows = true, onUnix = false;
+#elif defined( __unix__ ) || defined( __APPLE__ )
+    const bool onOs2 = false, onWindows = false, onUnix = true;
+#else
+    const bool onOs2 = false, onWindows = false, onUnix = false;
+#endif
+
+    struct Claim { const char *text; bool mine; };
+    const Claim claims[] = {
+        { "OS/2",         onOs2      },
+        { "eComStation",  onOs2      },
+        { "C:\\OS2",      onOs2      },
+        { "Windows",      onWindows || onOs2 },
+        { "C:\\WINDOWS",  onWindows  },
+        { "notepad",      onWindows  },
+        { "/usr/bin/",    onUnix     },
+    };
+
+    for( size_t i = 0; i < all.size(); ++i )
+    {
+        if( all[i] == 0 )
+            return -2;
+        std::string text( all[i]->description() );
+        text += " ";
+        text += all[i]->parametersSchema();
+
+        for( size_t k = 0; k < sizeof claims / sizeof claims[0]; ++k )
+        {
+            if( claims[k].mine ) continue;              // this one is ours to say
+            if( text.find( claims[k].text ) == std::string::npos ) continue;
+            note( std::string( "this tool's text says the machine is " ) +
+                  claims[k].text + ", and it is not: " + all[i]->name() );
+            return -10 - (int) i;                       // which tool, by the number
+        }
+    }
+    return 0;
+}
+
+
 // The validator gets tested too. One that always answered yes would pass every request
 // ever built, including the one this was written for, and then the new test would be
 // decoration.
@@ -3711,6 +3782,8 @@ void init()
     register_test( "tool: get_time", &test_time_tool );
     register_test( "tool: registry render", &test_tool_registry );
     register_test( "tool: every argument schema is JSON", &test_tool_schemas_are_json );
+    register_test( "tool: the text names the platform it runs on",
+                   &test_tool_text_names_its_own_platform );
     register_test( "json: the validator is strict", &test_json_validator_is_strict );
     register_test( "json: string decoder", &test_json_string_decoder );
     register_test( "tool: json args strings", &test_json_args_strings );
