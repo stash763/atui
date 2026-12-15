@@ -19,9 +19,43 @@ const char *AppLaunchTool::name() const
     return "app_launch";
 }
 
+// The example program is the platform's own, because this sentence is not prose
+// for a reader who already knows where they are: it is the text the model is told
+// about the machine it is on, and an OS/2 path in a Windows session teaches it to
+// answer for OS/2 -- which is what this did, reported on 2026-12-15 as "the Windows
+// version reports to the LLM that it is running on OS/2".  The brief in
+// core/hostenv.cpp said "Windows" in the same request and lost, because a path is a
+// concrete fact and a name is not.  Same rule as core::promptsEditor() naming
+// e.exe on OS/2 and notepad.exe on Windows, and stated in the source rather than
+// left to the reader, because the next example added here will be added by someone
+// who has only ever used one of these systems.
+//
+// Four backslashes to reach the model with one: the literal holds two, and
+// tool_registry.cpp escapes the description again on the way into the JSON.
+//
+// Spliced as a macro rather than written twice, for a reason that has already
+// cost this repository a release: `ca4503e` split a tool description into
+// per-platform strings and lost a `}` from the JSON schema while doing it, so every
+// build on every platform sent an invalid request until a server said 500 (the story
+// is on the test that now checks it).  One text with one marked-out word cannot lose
+// a brace, and cannot drift.
+#if defined( __OS2__ )
+#  define ATUI_APP_LAUNCH_EXAMPLE " (e.g. \"C:\\\\OS2\\\\E.EXE\"). "
+#elif defined( _WIN32 )
+#  define ATUI_APP_LAUNCH_EXAMPLE " (e.g. \"C:\\\\WINDOWS\\\\NOTEPAD.EXE\"). "
+#else
+// No example rather than a foreign one.  Unreachable in practice -- the tool is
+// registered only where appLaunchAvailable() says yes, which is the two platforms
+// above (tool_registry.cpp) -- but a description has to be a whole sentence on
+// every compiler, including one this repository has not met yet.
+#  define ATUI_APP_LAUNCH_EXAMPLE ". "
+#endif
+
 const char *AppLaunchTool::description() const
 {
-    return "Start another program by full path (e.g. \"C:\\\\OS2\\\\E.EXE\"). "
+    // Spliced as a literal, so there is one text and two platforms rather than two
+    // texts to keep in step.
+    return "Start another program by full path" ATUI_APP_LAUNCH_EXAMPLE
            "The answer says whether it started in the foreground or the "
            "background and its pid when the machine could learn one: a "
            "background start from a session that does not own the display "
