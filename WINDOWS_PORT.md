@@ -230,8 +230,8 @@ Ordered by how much it matters.
 | **The TUI's screen cannot be read by another process** | `tvision/source/platform/conctl.cpp:251` | atui draws on a screen buffer it created and made active. Measured across eight console operations (`tools/win/attach_probe.c`): a program that calls `SetConsoleActiveScreenBuffer` cannot have its console read by any other process -- `AttachConsole` fails with `ERROR_SHARING_VIOLATION`, and **the buffer's share mode makes no difference**, which is worth recording because the first fix tried was changing that share mode, on a plausible story, and measured no difference at all. So no external tool, and no screen reader, can read what atui drew. It makes `P5`'s capture slot load-bearing rather than nice: on Windows, measuring the TUI means asking atui itself. |
 | **No screen capture on Windows** | `screen_none.cpp:10` claims the slot | Needs a new `src/platform/screen_win.cpp` (`EnumWindows`/`GetWindowRect`/`GetWindowText`, GDI `BitBlt`). `screen.h:13` already anticipates hex HWNDs. CMake needs an `if(WIN32)` block setting `ATUI_HAVE_WIN_CAPTURE`; none exists -- only APPLE/UNIX branches do. |
 | **A command's stderr was lost on Windows** -- fixed, W3 | `run_command_tool.cpp` | `_popen` captured nothing when the command redirected for itself, and `type nosuchfile` came back as `rc=1` with **empty output**: a failed command told the model it failed and never said why, while the message went to the console underneath the TUI. One pipe handed to both of the child's output handles fixes it, because merging is a handle question and not a shell-syntax one -- appending `2>&1` was worse than nothing (measured both; `TESTING.md`). |
-| **`commandTimeoutIsEnforced()` was false on Windows** -- fixed, W3 | `run_command_tool.cpp` | The timeout was a message with no behaviour behind it, because `_popen` hands back nothing to hold on to. `CreateProcess` returns a handle and a job object is the process group, so the limit now stops the command *and* everything it started -- asserted by a test that was checked to fail without the job (`rc=-8`, a surviving `ping.exe`). |
-| **Symlink containment did not exist on Windows** -- fixed, W5 | `permissions.cpp` | `realpath` was used only where `pathAnchor() == "/"`, so every drive-anchored path came back unresolved and a link inside the project pointing out of it counted as inside. Windows asks a different question -- open the path and ask the handle what it turned out to be -- which follows the whole class of reparse point, junction included, and a junction needs no privilege to create (`mklink /J`), which is what made this a hole rather than a limitation. Measured; see `TESTING.md`. |
+| **`commandTimeoutIsEnforced()` was false on Windows** -- fixed, W3 | `run_command_tool.cpp` | The timeout was a message with no behaviour behind it, because `_popen` hands back nothing to hold on to. `CreateProcess` returns a handle and a job object is the process group, so the limit now stops the command *and* everything it started -- asserted by a test that was checked to fail without the job (`rc=-8`, a surviving `ping.exe`). *Update from `P12`:* job objects are Windows 2000, and the calls are resolved at run time now, so the timeout still stops the command on an older box and it is "everything it started" that a box without jobs cannot promise. |
+| **Symlink containment did not exist on Windows** -- fixed, W5 | `permissions.cpp` | `realpath` was used only where `pathAnchor() == "/"`, so every drive-anchored path came back unresolved and a link inside the project pointing out of it counted as inside. Windows asks a different question -- open the path and ask the handle what it turned out to be -- which follows the whole class of reparse point, junction included, and a junction needs no privilege to create (`mklink /J`), which is what made this a hole rather than a limitation. Measured; see `TESTING.md`. *Update from `P12`:* the handle only answers on Vista and later, and the call is resolved at run time now, so a box before Vista falls back to the written path -- the weaker answer this row is about, and worth remembering as a security property rather than a performance one. |
 | **The decision log did not rotate on Windows** -- fixed, W2 | `permissions.cpp:1390` | The body of `rotateIfNeeded()` was inside `#if !defined(_WIN32)`, so `permissions.log` grew without bound and the 1 MiB / one-generation rule at `PERMISSIONS.md:416` silently did not happen. Not a platform limitation being worked around -- nobody had compiled it there. The remove-then-rename order the OS/2 comment explains was already the only order that works on Windows too; the guard was the whole bug. `permission: decision log rotates` now covers it, and was checked to cover it: the same test fails `rc=-3` against the previous file. |
 | `clock.cpp` takes the non-reentrant path | `clock.cpp:9-11` | `gmtime_r`/`localtime_r` are gated on `__unix__`/`__APPLE__`; MSVC wants `_gmtime64_s`/`_localtime64_s`. Compiles, silently worse and thread-unsafe. |
 | **Console control events: installed, measured, withdrawn** | `src/core/signals.{h,cpp}` | `signals.cpp` excluded `_WIN32` with nothing replacing it, so the story looked like a missing `SetConsoleCtrlHandler`. One was installed on 25 Nov 2026 and taken back out the same day, because on this platform there is nothing for it to catch. Ctrl+C does not arrive: tvision clears `ENABLE_PROCESSED_INPUT` so Ctrl+C comes through as the key `0x03`, measured with the tick traced -- no handler call, no `^C` echo, no stop, ticks still at 20 Hz. it must not be read as a quit even where it does arrive, because **Ctrl+C is the copy key on Windows, OS/2 and DOS**; atui leaves exiting to Alt-X and the menu's Exit item, which post the same command, and Alt-X is measured on this console in `P4` (exit code 0, palette and buffer restored). The events that do arrive -- close, logoff, shutdown -- end the process when the handler returns, so a flag set there is never read (measured: closing the console window killed a traced atui with no stop line while ticks ran). Ctrl+Break is the one event that would work, and it is not implemented because nothing here can generate it: keyboard injection cannot synthesise Break, and no other process can attach to atui's console to ask (error 32, at any share mode). The suite says so out loud rather than being quietly smaller: POSIX registers four `signal:` tests, Windows and OS/2/DOS register one that skips and names its own reason. |
@@ -1876,10 +1876,69 @@ per-file logs containing `Error!`, and the five wincon walks passing. The long r
 including the two bugs this change had in it before the caret walk showed them, is
 `TESTING.md` under 2026-12-14.
 
+**P12 -- two old boxes refuse the image, and the reason is a name in the import table.**
+NT 4.0 named `AssignProcessToJobObject` and Windows 2000 named `GetFinalPathNameByHandleA`
+when asked to run the Watcom GUI image: not crashes, load-time refusals, one function name
+each and no program. One name is all a loader offers, and it stops at the first import it
+cannot resolve, so each box was reporting the earliest letter of its own missing set -- the
+table read from this side shows six names newer than NT 4.0, of which `SetHandleInformation`
+is the one neither box mentioned. All six are atui's own calls, not the CRT's: the job-object
+family in `run_command_tool.cpp`, `SetHandleInformation` in the same file, and
+`GetFinalPathNameByHandleA` in `permissions.cpp`. The toolchain cannot warn about this by
+construction -- both import libraries carry a stub for every name their SDK knows, and a
+fixture that calls two of them directly, `tools/win/late_call.cpp`, compiles and links with
+nothing said -- which is why the fix is not to lose the modern behaviour but to stop naming
+the calls.
+
+`src/core/winlate.h` resolves them at run time through `GetModuleHandleA` and
+`GetProcAddress`, the two names every kernel32 has shipped, and each site keeps the answer it
+already had: no job objects means `inJob = false`, the command is killed alone and a `start /b`
+grandchild can outlive it, and the self-test calls that a failure; no final path means
+containment is decided on the written path; and `SetHandleInformation`, which had no era branch
+at all, falls back to a non-inheritable `DuplicateHandle` plus closing the original --
+inheritance being a property of the handle rather than of the object. The era image needed this
+as much as the Watcom images did and is clean too, at its own NT 3.1 floor.
+
+*The decision this settles*, and it is the `_WIN32_WINNT` one from the open questions below:
+`tools/ow/build.sh` keeps `_WIN32_WINNT=0x0600` and the images stay as modern as the headers
+allow, because the promise they make is now held somewhere else -- `tools/pe_imports.py --floor
+nt4` reads the import directory of every image as it is staged, in both build routes, and fails
+the build over a name newer than the floor. Lowering the defines was the other road: it would
+catch a late call at compile time rather than at the gate, but `_WIN32_WINNT` also chooses
+struct layouts and inline function bodies in the SDK headers, and building against a Windows the
+image does not run on is how the two come to disagree quietly. A gate that fails a build is
+louder, and it has been seen to fail: `tools/win/late_call.cpp` is reported with both names.
+The comments that did state a floor for the image -- the `WINVER` note in `tools/ow/build.sh`,
+which said plainly that the OW image was Vista-and-up as the price of 0x0600, and the two notes
+at the call sites that agreed with it -- are corrected with this: they were accurate until the
+call sites changed, and the price they named is what `winlate.h` pays.
+
+Winsock is decided rather than measured: every 32-bit target has Winsock 2, so `ws2_32.dll` in
+the import table is a requirement and not an open question, and Winsock 1.1 belongs to the
+16-bit release in question 7. The two images ask it differently and both are right -- Watcom
+imports 14 socket names from `WS2_32.DLL`, BC5 binds the same 14 (measured: set difference
+empty) to `WSOCK32.DLL` before the linker reaches ws2_32.lib, and that DLL is present wherever
+Winsock 2 is.
+
+What is left is the part this box cannot do: no NT 4.0 or Windows 2000 is reachable from here,
+so whether the images now start is those boxes' answer. `api_floor_probe.exe` --
+`tools/win/api_floor_probe.cpp`, built by hand and staged beside the images in `build-ow/` --
+goes on the same trip: one run answers which names a box has, which DLLs are there, and whether
+the handle-inheritance fallback really keeps a handle from a child, the last being a claim no
+document settles and one tested against a control that has to give the opposite answer first.
+Gates after the change: era sweep 248 of 248, gate98 unchanged at 139 diagnostics in 12 files,
+three Linux configurations with ctest green, `all` rc=0 with four images and 0 of 759 per-file
+logs containing `Error!`, floor gate green on all three PE images and on the probe. The long
+record is `TESTING.md` under 2026-12-15.
+
 ## Open questions
 
 1. Generator, runtime library, `_WIN32_WINNT` floor -- the three decisions above
-   that are easier to make once than to undo later.
+   that are easier to make once than to undo later. *Update from `P12`:* the floor
+   is answered for the Watcom images -- NT 4.0 in the import table, held by a gate,
+   with `_WIN32_WINNT=0x0600` kept deliberately -- and the era image sits at 3.1.
+   Generator and runtime library are still open for any build that is not BC5 or
+   Open Watcom.
 2. Is x86-only acceptable for all Windows targets? This box cannot run x64, and
    32-bit is what the legacy targets want anyway.
 3. Key-based SSH, yes or no? It unlocks `sftp -b`, `rsync`, and uncluttered

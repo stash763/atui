@@ -8938,3 +8938,133 @@ configurations build with ctest green; `tools/ow/build.sh all` rc=0 with four im
 all 759 per-file logs in the object cache grepped for `Error!` with none containing one,
 because the last section established that rc=0 is not a build. Both trees committed and
 pushed; nothing left running, and no window left on the desktop.
+
+## 2026-12-15 -- two boxes will not start the image, and the cause is a name in a table
+
+Two reports from the old Windows boxes, both about the same two Watcom images that
+passed every check this Linux box can make: NT 4.0 refused the GUI image and named
+`AssignProcessToJobObject`, and Windows 2000 refused it and named
+`GetFinalPathNameByHandleA`. Neither is a crash. The program never started, and each
+box gave exactly one function's name as the whole diagnostic -- which is the shape of
+this class of bug: it cannot be debugged on the machine that reports it, and it is
+invisible on every machine newer than the one that failed.
+
+**An import table is a promise, and it is read before the program runs** (no code
+change). The loader resolves every name in the import directory before the first
+instruction of the program executes, and a Windows that does not export one of them
+does not run the program -- not "runs and degrades". What the images were promising,
+read off the table with `tools/pe_imports.py`: the GUI image 214 names from 4 DLLs
+(KERNEL32 96, USER32 88, GDI32 16, WS2_32 14), the console image 124 from 3. The
+optional headers were already inviting the old boxes in -- subsystem version 4.00,
+MajorOSVersion 1.11, subsystem 2 and 3 -- so NT 4.0 was being asked to load the image
+and the answer came back from the import table rather than from the code.
+
+Six of those 214 names are newer than NT 4.0 and all six are our own calls, not the
+CRT's: the job-object family (`CreateJobObjectA`, `SetInformationJobObject`,
+`AssignProcessToJobObject`, `TerminateJobObject`), `SetHandleInformation`, and
+`GetFinalPathNameByHandleA`. The two boxes named two of them. The other four are in
+the same table, and the reason one report per box is what a loader does is also the
+reason the reports differ: resolution stops at the first name it cannot resolve, and
+this toolchain writes the table alphabetically, so NT 4.0 reported the earliest letter
+of its missing set and Windows 2000 reported the earliest letter of a different one.
+`SetHandleInformation` -- Windows 2000, and a name neither box mentioned -- is how
+that was understood: a third missing import sitting under both reports the whole time.
+
+**The compiler cannot warn about this, because the import library is not shy**
+(negative fixture, `tools/win/late_call.cpp`). That file calls
+`GetFinalPathNameByHandleA` and `CreateJobObjectA` directly; it compiles with "no
+warnings, no errors" and links with nothing said, because Watcom's and Borland's
+import libraries contain a stub for every name their SDK knows. The failure waits for
+a machine. tvision has been saying this since before this repository existed, in the
+file that first did the runtime-resolution dance
+(`tvision/source/tvision/hardwrvr.cpp`, on `GetNumberOfConsoleMouseButtons`):
+"Borland's own import library has a stub for it, so calling it directly links cleanly
+here and stops the program in the loader on Windows 98 and NT 4."
+
+**Three call sites, one header** (`src/core/winlate.h`, `908477c`). The calls are
+taken by name at run time through `GetModuleHandleA` and `GetProcAddress` -- two names
+every kernel32 has shipped -- so the import table stops mentioning the six. Resolving
+is the easy half; the answer to "and when it is not there?" is the feature, and it
+lives at each site:
+
+* `run_command_tool.cpp`, the job objects. Resolved; where they do not exist this is
+  `inJob = false`, the state the branch was already written for -- the command is
+  killed alone and a `start /b` grandchild can outlive it, and the self-test reports
+  that as a failure rather than a pass, so the difference cannot hide.
+  `TerminateJobObject` is asked the same way, with `TerminateProcess` behind it.
+* `run_command_tool.cpp`, `SetHandleInformation`. Windows 2000, and this call site had
+  no era branch at all: it ran on every Windows build. The pre-2000 way is
+  `DuplicateHandle` into the same process asking for a non-inheritable copy, then
+  closing the original -- inheritance is a property of the handle rather than of the
+  object behind it, which is the only reason there is a way to do this at all -- and
+  since the handle changes, the helper returns the one to use.
+* `permissions.cpp`, `GetFinalPathNameByHandleA`. Asked for before the path is opened,
+  so a pre-Vista box is not opened-into only to find that out; absent means
+  `finalPathOf` returns false, `resolveReparsePoints` gives up and containment is
+  decided on the written path.
+
+Each cache remembers absence as well as presence, because the boxes that lack these
+calls are the ones that would otherwise re-ask on every call.
+
+**The era image had the same hole, and no branch to fall back on** (BC5 route). The
+`SetHandleInformation` call was unconditional, so the Borland image carried a
+Windows 2000 import too -- and its optional header says subsystem version 3.10, so it
+was inviting NT 3.1 to load it. The header is included for every `_WIN32` now, BC5
+compiles it (era sweep 248 of 248) and the era image's table has no late name either.
+Nothing about an era build would have caught this: the era compiler is the one with the
+fewest objections to raise, and the era image is the one aimed at the boxes that read
+the promise most literally.
+
+**The floor became a build result, not a hope** (`tools/pe_imports.py --floor nt4`,
+`dd87e05`). The tool already walked and printed the import directory; it now has a
+table of names newer than the floor and exits non-zero on one, and it runs as each
+image is staged in `tools/ow/build.sh` and after the link in `tools/bcc/bcc-run.sh`.
+The table says where every floor came from -- `measured` (a box refused it), `MSDN`
+(the requirement page), or `memory` -- because a net is not an export list, a false
+alarm here costs one line of reading and a miss costs a box that will not boot. It is
+checked from the failing side too: `tools/win/late_call.cpp` is reported with both
+names and rc=1, so "the gate passed" means the gate could have failed. After the
+change: GUI image 210 names from 4 DLLs, console image and era image likewise clean,
+and the probe's own image clean at 42 names -- which matters, because the probe has to
+run on the machines whose question it asks.
+
+**Handle inheritance is a property of the handle, and only a child can say so**
+(`tools/win/api_floor_probe.cpp`, `91f609b`). No documented call guarantees that a
+handle duplicated non-inheritable into your own process stays out of a child, so this
+asks a child. The program re-runs itself with the handle value on the command line (an
+inherited handle keeps its value) and takes the answer back as an **exit code**,
+because text would need a pipe the child would have to inherit -- the thing under
+test. A control comes first: an inheritable handle the child must see, so that the two
+negatives below mean something. On wine -- an instrument, not a box -- all three
+answers are as they should be: the child sees the inheritable write end, does not see
+a non-inheritable duplicate, and does not see the read end handed through
+`makeNonInheritable`. It also reports which of the 24 names a given Windows actually
+has, asked through the same resolver the application uses, plus a name that cannot
+exist asked twice through one cache (a resolver that forgets an absence is correct and
+merely slow, which is the worst kind of slow).
+
+**Winsock is not a question, the floor decides it.** Every 32-bit target this project
+supports has Winsock 2, so `ws2_32.dll` in an import table is a requirement rather
+than something to audit; Winsock 1.1 is a 16-bit release's problem. The two Windows
+images ask differently and both are right: the Watcom images import 14 socket names
+from `WS2_32.DLL` and the Borland era image imports from `WSOCK32.DLL`, because BC5's
+import32.lib binds those names to wsock32 before the linker reaches ws2_32.lib (the
+`BCC_NET` note in `tools/bcc/bcc-run.sh` measured that in 2026-12). Read off the two
+images now, the two sets are the same 14 names -- set difference empty -- so the era
+image asks the older question of a DLL that is present wherever Winsock 2 is.
+
+**Gates after the change**: era sweep 248 of 248 (180 tvision + 68 atui, BC5 under
+wine); gate98 unchanged at 139 diagnostics in 12 files; three Linux configurations
+with ctest green; `tools/ow/build.sh all` rc=0 with four images and 0 of 759 per-file
+logs containing `Error!`; the floor gate green on `win`, `wincon`, the BC5 GUI image
+and the probe; the five wincon walks and the Linux walks passing.
+
+**What is not measured here, and is not small**: no NT 4.0 or Windows 2000 box is
+reachable from this machine, so "the image now starts" is their answer and not one
+this section can give. What can be said from here is that the six names are gone from
+the table that produced the two dialogs, that the fallbacks are the ones the code
+already had for a job that cannot be created and a path that cannot be resolved, and
+that the one fallback with no documented guarantee behind it -- the handle
+duplication -- is tested against a control. `build-ow/api_floor_probe.exe` is staged
+beside the four images for the trip: one run on each box answers the names, the DLLs
+and the inheritance question together, and writes down what that Windows said.
