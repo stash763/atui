@@ -245,12 +245,21 @@ struct ChildCtx
 {
     std::vector<WindowInfo> *into;
     int kept;
+    bool cutOff;    // the child chain still had entries when the cap stopped it
 };
 
 BOOL CALLBACK childProc( HWND hwnd, LPARAM lp )
 {
     ChildCtx &ctx = *(ChildCtx *)lp;
-    if( !IsWindowVisible( hwnd ) || ctx.kept >= 32 )
+    if( ctx.kept >= kMaxListedChildren )
+    {
+        // Stopped by the cap, not by anything about this window: what follows in
+        // the chain exists and will not be printed, which is the one thing the
+        // caller cannot find out for itself.
+        ctx.cutOff = true;
+        return TRUE;
+    }
+    if( !IsWindowVisible( hwnd ) )
         return TRUE;
     RECT rc;
     GetWindowRect( hwnd, &rc );
@@ -264,9 +273,9 @@ BOOL CALLBACK childProc( HWND hwnd, LPARAM lp )
     return TRUE;
 }
 
-void appendChildren( HWND hwnd, std::vector<WindowInfo> &into )
+void appendChildren( HWND hwnd, std::vector<WindowInfo> &into, bool &cutOff )
 {
-    ChildCtx ctx = { &into, 0 };
+    ChildCtx ctx = { &into, 0, false };
 #if defined( __WATCOMC__ )
     // Watcom's winuser.h declares the callback as a typed WNDENUMPROC, so
     // childProc passes directly and the era cast below is an argument
@@ -278,17 +287,33 @@ void appendChildren( HWND hwnd, std::vector<WindowInfo> &into )
     // probe measured the pattern; every EnumWindows call needs it.
     EnumChildWindows( hwnd, (BOOL (CALLBACK *)())childProc, (LPARAM)&ctx );
 #endif
+    cutOff = cutOff || ctx.cutOff;
 }
 
 struct EnumCtx
 {
     std::vector<WindowInfo> *out;
     bool children;
+    // Either cap was reached with the desktop still holding more: windows past
+    // the sixtieth-fourth, or children past a window's thirty-second.  The only
+    // way anyone reading the list can tell "not there" from "not printed".
+    bool cutOff;
 };
 
 BOOL CALLBACK enumProc( HWND hwnd, LPARAM lp )
 {
     EnumCtx &ctx = *(EnumCtx *)lp;
+    // Stopping here is what makes the shared cap a fact rather than an aspiration:
+    // a desktop with two hundred named windows is an ordinary desktop, and the
+    // answer is bounded at this point or it is bounded nowhere.  FALSE is how
+    // EnumWindows is told to stop -- and because EnumWindows answers FALSE for
+    // "failed" too, listWindows tells the two apart by this flag rather than
+    // treating its own full stop as an error.
+    if( ctx.out->size() >= (size_t)kMaxListedWindows )
+    {
+        ctx.cutOff = true;
+        return FALSE;
+    }
     // The same filter the other backends converged on: visible, and
     // worth a line -- a title or a real size.  Windows the user cannot
     // see and cannot name are noise; invisible-but-alive windows that
@@ -306,7 +331,7 @@ BOOL CALLBACK enumProc( HWND hwnd, LPARAM lp )
     WindowInfo info;
     fillWindow( hwnd, info );
     if( ctx.children )
-        appendChildren( hwnd, info.children );
+        appendChildren( hwnd, info.children, ctx.cutOff );
     ctx.out->push_back( info );
     return TRUE;
 }
@@ -325,6 +350,26 @@ bool captureAvailable()
 bool windowsAvailable()
 {
     return captureAvailable();
+}
+
+// Both flags are asked of the desktop per window: GetForegroundWindow for the
+// one, IsIconic for the other, both older than this image's load floor.  Seen
+// working on 2026-12-16 under wine, where the character-mode image's --act
+// windows listed its own window ACTIVE next to a notepad and gave the status bar
+// as an Edit child -- the first time any Windows listing of this port had an
+// ACTIVE marker in it at all.
+bool windowStateKnown()
+{
+    return true;
+}
+
+// BitBlt from the screen DC, so a window capture is the screen inside the
+// window's rectangle: what covers it is in the shot.  The window's own route on
+// Windows would be PrintWindow, which this backend does not call and the tool
+// must not promise.
+WindowCaptureKind windowCaptureKind()
+{
+    return kCaptureIsScreenUnderWindow;
 }
 
 CaptureResult captureScreen( const std::string &path )
@@ -418,17 +463,24 @@ CaptureResult captureWindow( const std::string &handle,
     return res;
 }
 
-bool listWindows( std::vector<WindowInfo> &out, bool children )
+bool listWindows( std::vector<WindowInfo> &out, bool children, bool *cutOff )
 {
     core::clearAll( out );
-    EnumCtx ctx = { &out, children };
+    EnumCtx ctx = { &out, children, false };
 #if defined( __WATCOMC__ )
-    if( !EnumWindows( enumProc, (LPARAM)&ctx ) )
+    const BOOL enumerated = EnumWindows( enumProc, (LPARAM)&ctx );
 #else
-    if( !EnumWindows( (BOOL (CALLBACK *)())enumProc, (LPARAM)&ctx ) )
+    const BOOL enumerated =
+        EnumWindows( (BOOL (CALLBACK *)())enumProc, (LPARAM)&ctx );
 #endif
+    if( !enumerated && !ctx.cutOff )
         return false;   // the enumeration itself failed; the list so
-                        // far is not an answer either
+                        // far is not an answer either.  Answering FALSE
+                        // because its own callback said stop is the same
+                        // return value, and it is not a failure: that is
+                        // what ctx.cutOff is for.
+    if( cutOff )
+        *cutOff = ctx.cutOff;
     return true;
 }
 

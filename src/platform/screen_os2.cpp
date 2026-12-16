@@ -319,11 +319,26 @@ void fillWindow( HWND hwnd, WindowInfo &info )
     info.iconic = false;
 }
 
-void appendChildren( HWND hwnd, std::vector<WindowInfo> &into )
+void appendChildren( HWND hwnd, std::vector<WindowInfo> &into, bool &cutOff )
 {
+    // Two bounds, because they protect against different things.  The kept bound
+    // is the shared promise: a listing never carries more than kMaxListedChildren
+    // entries for one window.  The walked bound is what stops a window whose
+    // children are mostly zero-sized -- hidden toolbars, PM's own invisible
+    // frame parts -- from turning one listing into a walk of the whole child
+    // chain.  Whichever one stops the walk, the walk did not finish, and cutOff
+    // says so.
+    const int kMaxWalkedChildren = kMaxListedChildren * 8;
     HWND kid = WinQueryWindow( hwnd, QW_TOP );
-    for( int i = 0; kid != 0 && i < 32; ++i )
+    int kept = 0, walked = 0;
+    for( ; kid != 0; kid = WinQueryWindow( kid, QW_NEXT ) )
     {
+        if( kept >= kMaxListedChildren || walked >= kMaxWalkedChildren )
+        {
+            cutOff = true;
+            return;
+        }
+        ++walked;
         SWP swp;
         WinQueryWindowPos( kid, &swp );
         if( swp.cx > 0 && swp.cy > 0 )
@@ -331,8 +346,8 @@ void appendChildren( HWND hwnd, std::vector<WindowInfo> &into )
             WindowInfo info;
             fillWindow( kid, info );
             into.push_back( info );
+            ++kept;
         }
-        kid = WinQueryWindow( kid, QW_NEXT );
     }
 }
 
@@ -346,6 +361,27 @@ bool captureAvailable()
 bool windowsAvailable()
 {
     return anchor() != 0;
+}
+
+// PM will say which window has the focus -- WinGetFocus -- but that entry point
+// is Warp 4 and this port's floor is lower, so fillWindow() leaves both flags
+// false for every window it lists and the tool has to say so rather than print a
+// marker that can never appear.  The route that would keep the marker on an older
+// box is to resolve WinGetFocus by name at run time, exactly as
+// src/core/winlate.h does on Windows: tools/os2/probe_textpm.cpp asks a live box
+// whether the name is there, and until that is answered this stays the honest
+// answer.
+bool windowStateKnown()
+{
+    return false;
+}
+
+// GpiBitBlt from HWND_DESKTOP, the same framebuffer truth as the Windows
+// backend's BitBlt from the screen DC: the shot is what the screen holds inside
+// the window's rectangle.
+WindowCaptureKind windowCaptureKind()
+{
+    return kCaptureIsScreenUnderWindow;
 }
 
 CaptureResult captureScreen( const std::string &path )
@@ -438,18 +474,32 @@ CaptureResult captureWindow( const std::string &handle,
     return res;
 }
 
-bool listWindows( std::vector<WindowInfo> &out, bool children )
+bool listWindows( std::vector<WindowInfo> &out, bool children, bool *cutOff )
 {
     core::clearAll( out );
+    bool cut = false;
     if( anchor() == 0 )
         return false;
 
     // QW_TOP answered "the first child" of the desktop on the box, and
     // QW_NEXT walks the rest -- the relationship list in these headers
     // has no QW_CHILD at all, which the probe confirmed is not needed.
+    //
+    // The bounds restate the child walk's for the top level: kMaxListedWindows is
+    // how many entries a listing promises, and the walked bound is what keeps a
+    // desktop full of hidden zero-size frames from being walked to its end to look
+    // for the ones that show.  Stopping at either is a cut, and a cut is reported.
     HWND hwnd = WinQueryWindow( HWND_DESKTOP, QW_TOP );
-    for( int i = 0; hwnd != 0 && i < 64; ++i )
+    int kept = 0, walked = 0;
+    const int kMaxWalkedWindows = kMaxListedWindows * 8;
+    for( ; hwnd != 0; hwnd = WinQueryWindow( hwnd, QW_NEXT ) )
     {
+        if( kept >= kMaxListedWindows || walked >= kMaxWalkedWindows )
+        {
+            cut = true;
+            break;
+        }
+        ++walked;
         SWP swp;
         WinQueryWindowPos( hwnd, &swp );
         if( WinIsWindowVisible( hwnd )
@@ -459,11 +509,13 @@ bool listWindows( std::vector<WindowInfo> &out, bool children )
             WindowInfo info;
             fillWindow( hwnd, info );
             if( children )
-                appendChildren( hwnd, info.children );
+                appendChildren( hwnd, info.children, cut );
             out.push_back( info );
+            ++kept;
         }
-        hwnd = WinQueryWindow( hwnd, QW_NEXT );
     }
+    if( cutOff )
+        *cutOff = cut;
     return true;
 }
 

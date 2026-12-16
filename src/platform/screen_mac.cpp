@@ -64,6 +64,13 @@ bool windowsAvailable()
     return false;   // see the header comment: no enumeration yet
 }
 
+// Follows from windowsAvailable(): with no enumeration there is no focus state
+// to report either.
+bool windowStateKnown()
+{
+    return false;
+}
+
 CaptureResult captureScreen( const std::string &path )
 {
     CaptureResult res;
@@ -105,8 +112,10 @@ CaptureResult captureWindow( const std::string &, const std::string & )
     return res;
 }
 
-bool listWindows( std::vector<WindowInfo> &, bool )
+bool listWindows( std::vector<WindowInfo> &, bool, bool *cutOff )
 {
+    if( cutOff )
+        *cutOff = false;
     return false;
 }
 

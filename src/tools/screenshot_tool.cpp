@@ -41,15 +41,24 @@ const char *ScreenshotTool::name() const
 
 const char *ScreenshotTool::description() const
 {
-    return "Capture a screenshot and save it as a BMP file. "
-           "target=\"screen\" (the default) takes the whole screen; "
-           "target=\"window\" with window=<handle or title text> takes "
-           "that window's own contents, whole even where another window "
-           "covers it (use the windows tool to find handles). Optional "
-           "path names the output file relative to the working "
-           "directory; without it the shot is saved as atui_shot_N.bmp. "
-           "The result is the saved path and size: this text-only chat "
-           "cannot show pictures, so open the file to look.";
+    // The window half is the seam's clause, because the two answers are both true
+    // somewhere and not anywhere: X11 reads a window's own pixels, so a covered
+    // window does come back whole, while Windows and OS/2 grab the framebuffer and
+    // what covers it is what arrives.  One sentence for both was therefore false on
+    // half the images whichever sentence it was.
+    static const std::string text =
+        std::string( "Capture a screenshot and save it as a BMP file. "
+                     "target=\"screen\" (the default) takes the whole screen; " )
+        + atui::platform::windowCaptureClause(
+              atui::platform::windowCaptureKind() )
+        + ". Either way a window that shows nothing on this screen -- minimized, "
+          "or parked off the edge -- is refused with a reason rather than answered "
+          "with a blank file. Use the windows tool to find handles. Optional path "
+          "names the output file relative to the working directory; without it "
+          "the shot is saved as atui_shot_N.bmp. The result is the saved path and "
+          "size: this text-only chat cannot show pictures, so open the file to "
+          "look.";
+    return text.c_str();
 }
 
 const char *ScreenshotTool::parametersSchema() const

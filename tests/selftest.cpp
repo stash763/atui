@@ -13,6 +13,7 @@
 #include "tools/run_command_tool.h"
 #include "tools/screenshot_tool.h"    // the tool singletons: the text check walks
 #include "tools/windows_tool.h"       // every tool this binary knows, gated ones
+#include "platform/screen.h"          // what the seam says it can see of the desktop
 #include "tools/app_launch_tool.h"    // included, because a gated tool's text is the
 #include "tools/app_window_tools.h"   // text another target sends to a model
 #include "tools/app_wait_tool.h"
@@ -2350,6 +2351,89 @@ int test_number_arguments_take_both_spellings()
     return 0;
 }
 
+// What `windows` and `screenshot` promise about the desktop, against what the
+// seam behind them can actually do.
+//
+// Three promises, all model-visible, all of them wrong in a way a model acts on.
+// `windows` promised ACTIVE and iconic markers on every platform; on OS/2 PM the
+// seam cannot ask (WinGetFocus is Warp 4), so every window was listed without a
+// marker and the only reading available was "nothing has the keyboard".
+// `screenshot` promised a window's contents "whole even where another window
+// covers it"; on Windows and OS/2 the capture is the framebuffer under that
+// rectangle, so what covers it is what arrives -- while on X11 the same sentence
+// is true, which is what made a single sentence unwritable rather than merely
+// awkward.  And both listings stop at a cap nothing mentioned, which quietly turns
+// "not in the list" into "not running".
+//
+// So the clauses are functions of the seam's answers, which lets the one target
+// with a test suite assert both arms of each -- the targets where an answer is
+// false ship no tests at all.  These checks are the pairing, not the prose: a
+// rewording that keeps the same promise in other words trips them, deliberately,
+// because what is under test is which claim each image is allowed to make.
+int test_window_promises_match_the_seam()
+{
+    using namespace atui::platform;
+
+    // The focus clause: markers exist, or nobody was asked.  Naming the absence
+    // is the part that matters, because a flagless list reads as a claim about the
+    // keyboard unless it says the desktop cannot answer.
+    const char *knows  = windowStateClause( true );
+    const char *cannot = windowStateClause( false );
+    if( !containsSub( knows, "ACTIVE marks" ) )
+        return -1;
+    if( containsSub( cannot, "ACTIVE marks" ) )
+        return -2;
+    if( !containsSub( cannot, "does not tell" ) )
+        return -3;
+    if( !containsSub( cannot, "not a window that is unfocused" ) )
+        return -4;
+
+    // The capture clause: whole through an overlap, or the screen underneath.
+    const char *own    = windowCaptureClause( kCaptureIsWindowOwnPixels );
+    const char *under  = windowCaptureClause( kCaptureIsScreenUnderWindow );
+    if( !containsSub( own, "whole even where another window covers" ) )
+        return -5;
+    if( containsSub( under, "whole even where another window covers" ) )
+        return -6;
+    if( !containsSub( under, "nothing of a window hidden behind another" ) )
+        return -7;
+
+    // And each tool ships the clause its own seam selected, with the other one
+    // nowhere in its text: a description that carries both promises is worse than
+    // one that carries the wrong one, because the model has to choose which half
+    // to believe.
+    atui::tools::ScreenshotTool shotTool;
+    const std::string shot = shotTool.description();
+    if( !containsSub( shot, windowCaptureClause( windowCaptureKind() ) ) )
+        return -8;
+    if( containsSub( shot, windowCaptureClause(
+            windowCaptureKind() == kCaptureIsWindowOwnPixels
+                ? kCaptureIsScreenUnderWindow : kCaptureIsWindowOwnPixels ) ) )
+        return -9;
+
+    atui::tools::WindowsTool winTool;
+    const std::string listed = winTool.description();
+    if( !containsSub( listed, windowStateClause( windowStateKnown() ) ) )
+        return -10;
+    if( containsSub( listed, windowStateClause( !windowStateKnown() ) ) )
+        return -11;
+    if( !containsSub( listed, "cap" ) )
+        return -12;
+
+    // The shortfall line: silent when nothing was left out, and specific when
+    // something was, with the cap in it so the reader knows how far to trust the
+    // list rather than being told only that it is short.
+    if( !listingShortfallNote( false ).empty() )
+        return -13;
+    const std::string note = listingShortfallNote( true );
+    if( !containsSub( note, "not a window that is not open" ) )
+        return -14;
+    if( note.find( atui::core::toString( (long)kMaxListedWindows ) )
+        == std::string::npos )
+        return -15;
+    return 0;
+}
+
 // --- call previews (what the transcript keeps of a tool call) -----------------
 
 int test_tool_call_previews()
@@ -4082,6 +4166,8 @@ void init()
                    &test_run_command_kill_claim_matches_the_kill );
     register_test( "tool: number arguments arrive both ways",
                    &test_number_arguments_take_both_spellings );
+    register_test( "windows: its promises match the seam",
+                   &test_window_promises_match_the_seam );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );

@@ -23,6 +23,12 @@ const char *kNoBackend =
 
 bool captureAvailable() { return false; }
 bool windowsAvailable() { return false; }
+// Nothing is listed here, so nothing is listed with a focus state: the same
+// answer windowsAvailable() gives, in the form the description asks for.
+bool windowStateKnown() { return false; }
+
+// Nothing is captured here either; the answer only has to be not a promise.
+WindowCaptureKind windowCaptureKind() { return kCaptureIsScreenUnderWindow; }
 
 CaptureResult captureScreen( const std::string & )
 {
@@ -38,8 +44,10 @@ CaptureResult captureWindow( const std::string &, const std::string & )
     return r;
 }
 
-bool listWindows( std::vector<WindowInfo> &, bool )
+bool listWindows( std::vector<WindowInfo> &, bool, bool *cutOff )
 {
+    if( cutOff )
+        *cutOff = false;   // nothing was left out of a list that never started
     return false;
 }
 

@@ -54,21 +54,86 @@ bool captureAvailable();
 // Whether windows can be listed. Same rules as captureAvailable().
 bool windowsAvailable();
 
+// Whether this seam can tell which window the desktop is handing the keyboard
+// to, and which windows are minimized.  It is a separate question from
+// windowsAvailable() because a desktop can name its windows and still not say
+// which one is active: PM's global focus query is Warp 4, and this port's floor
+// is lower, so screen_os2.cpp leaves both flags false for every window it lists.
+// The answer belongs to the seam rather than to the tool's imagination, because
+// `windows` prints those two flags in its own description, and promising ACTIVE
+// on a build where no window can ever have one teaches a model that nothing is
+// focused.
+bool windowStateKnown();
+
+// What one of the two captures is made of.  The two answers are equally honest
+// and they are not interchangeable:
+//
+//   * kCaptureIsWindowOwnPixels reads the window itself (X11's XGetImage on the
+//     window), so a window buried behind others comes back whole.  Measured
+//     against XQuartz, where reading the root at the window's rectangle instead
+//     answers black.
+//   * kCaptureIsScreenUnderWindow grabs the framebuffer over the window's
+//     rectangle (Windows' BitBlt from the screen DC, OS/2's GpiBitBlt from
+//     HWND_DESKTOP), so whatever is drawn on top is in the picture and a covered
+//     window is not recovered from under it.  The window's own route on Windows
+//     is PrintWindow, which this code does not call.
+//
+// A tool description that does not know which of these it is offering has a fifty
+// percent chance of lying, and the model cannot tell which half it got.
+enum WindowCaptureKind {
+    kCaptureIsScreenUnderWindow = 0,
+    kCaptureIsWindowOwnPixels   = 1
+};
+
+WindowCaptureKind windowCaptureKind();
+
 // Grabs to `path` (".bmp" appended when the name has no extension).
-// captureWindow takes the handle string from a WindowInfo and asks for
-// the window's own pixels: a window's screenshot is its contents, not
-// the fragment of it that happens to survive behind others -- which is
-// also the method that survives compositors, measured against XQuartz.
+// captureWindow takes the handle string from a WindowInfo; what it gives back is
+// what windowCaptureKind() says it is.  Both kinds clamp to what shows: a
+// minimized or off-screen window is refused with a reason rather than answered
+// with a blank file.
 CaptureResult captureScreen( const std::string &path );
 CaptureResult captureWindow( const std::string &handle,
                              const std::string &path );
 
+// How much of a listing a backend returns: a listing that grows with the desktop
+// is an answer that can take a minute and a megabyte, and the tool's job is to
+// tell a model what is on the screen rather than to audit a window manager.  A
+// backend that stops returns *fewer than or exactly* this many entries, and says
+// it stopped via listWindows' cut flag; the caps live here because the number is
+// a promise the listing tools describe, and a promise duplicated in four files is
+// a promise that drifts apart from itself.
+const int kMaxListedWindows  = 64;   // top-level entries
+const int kMaxListedChildren = 32;   // per window, when children=true
+
 // Top-level windows, in stacking-unrelated order backends find natural.
-// `children` fills the one child level: asking the X server once is much
-// cheaper than asking twice, so the choice belongs to the caller.
-bool listWindows( std::vector<WindowInfo> &out, bool children );
+// `children` fills the one child level: asking once is much cheaper than asking
+// twice, so the choice belongs to the caller.  `cutOff`, when given, is set true
+// when the desktop had more in it than the cap let through -- which is the only
+// way anyone downstream can know that a window absent from the list is not a
+// window that is not running.  Backends that enumerate everything set it false.
+bool listWindows( std::vector<WindowInfo> &out, bool children,
+                  bool *cutOff = 0 );
 
 // --- Pure parts, shared by the tools and testable without a desktop. ---
+
+// The line a listing owes its reader when it stopped short of the whole desktop,
+// or an empty string when nothing was left out.  It exists for one case: a model
+// that reads a window list, does not find the window it wants, and concludes the
+// program is not running.  With a cap in the middle of the seam that conclusion
+// is wrong, and a silently short list is what teaches the model to draw it.
+std::string listingShortfallNote( bool cutOff );
+
+// The two clauses a tool's description is built out of, as functions of the
+// seam's answers rather than as sentences, for the reason killClause() in
+// tools/run_command_tool.h states: the targets where an answer is false ship no
+// self-test suite, and a clause chosen at run time is a clause the one target
+// with tests can assert both ways.  `windows` used to promise ACTIVE and iconic
+// markers on OS/2 PM, where no window can ever carry one; `screenshot` used to
+// promise a covered window's contents on Windows and OS/2, where the capture is
+// the screen underneath it.
+const char *windowStateClause( bool stateKnown );
+const char *windowCaptureClause( WindowCaptureKind kind );
 
 // The windows listing as the model sees it: one line per window, children
 // indented. Titles are folded for the transcript here, where they become

@@ -412,6 +412,24 @@ bool windowsAvailable()
     return captureAvailable();
 }
 
+// X11 asks EWMH (_NET_ACTIVE_WINDOW, _NET_WM_STATE) for both flags, so the
+// states are known here.  A window manager that implements neither answers
+// nothing, and then no window carries a marker: the tool's sentence says this
+// desktop was asked, not that something answered, which is as far as an X
+// connection can honestly go.
+bool windowStateKnown()
+{
+    return true;
+}
+
+// XGetImage on the window itself, which is the reason this is the one backend
+// that can promise a covered window comes back whole: measured against XQuartz,
+// where reading the root at the window's rectangle answered black.
+WindowCaptureKind windowCaptureKind()
+{
+    return kCaptureIsWindowOwnPixels;
+}
+
 CaptureResult captureScreen( const std::string &path )
 {
     CaptureResult res;
@@ -490,9 +508,10 @@ CaptureResult captureWindow( const std::string &handle,
     return res;
 }
 
-bool listWindows( std::vector<WindowInfo> &out, bool children )
+bool listWindows( std::vector<WindowInfo> &out, bool children, bool *cutOff )
 {
     core::clearAll( out );
+    bool cut = false;
     std::string err;
     Display *dpy = openDisplay( err );
     if( dpy == 0 )
@@ -509,9 +528,18 @@ bool listWindows( std::vector<WindowInfo> &out, bool children )
         return false;
     }
 
+    // The same bounds as every other backend: X11 was the one that had none, and
+    // a desktop with a few hundred named windows is an ordinary X11 desktop, so
+    // the answer was only ever bounded by luck.  Stopping at either cap is a cut
+    // the caller has to be told about, for the same reason as everywhere else.
     const Window active = activeWindow( dpy );
     for( unsigned int i = 0; i < n; ++i )
     {
+        if( out.size() >= (size_t)kMaxListedWindows )
+        {
+            cut = true;
+            break;
+        }
         WindowInfo info;
         if( !fillWindow( dpy, wins[ i ], active, info ) )
             continue;
@@ -525,6 +553,11 @@ bool listWindows( std::vector<WindowInfo> &out, bool children )
             {
                 for( unsigned int k = 0; k < kn; ++k )
                 {
+                    if( info.children.size() >= (size_t)kMaxListedChildren )
+                    {
+                        cut = true;
+                        break;
+                    }
                     WindowInfo kid;
                     if( fillWindow( dpy, kids[ k ], active, kid ) )
                         info.children.push_back( kid );
@@ -538,6 +571,8 @@ bool listWindows( std::vector<WindowInfo> &out, bool children )
     if( wins != 0 )
         XFree( wins );
     XCloseDisplay( dpy );
+    if( cutOff )
+        *cutOff = cut;
     return true;
 }
 

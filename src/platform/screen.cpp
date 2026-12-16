@@ -89,6 +89,46 @@ std::string formatWindows( const std::vector<WindowInfo> &list )
     return out;
 }
 
+std::string listingShortfallNote( bool cutOff )
+{
+    if( !cutOff )
+        return std::string();
+
+    // Named with numbers on purpose.  "Truncated" tells a model something was
+    // left out and leaves it guessing whether the window it wants is in the part
+    // it cannot see; the cap tells it that everything past the sixty-fourth window
+    // is out, which is a question it can then ask another way.
+    return "\nThis listing stopped at its cap -- "
+           + core::toString( (long)kMaxListedWindows ) + " windows, "
+           + core::toString( (long)kMaxListedChildren )
+           + " children of one window -- rather than at the end of the desktop, so "
+             "a window missing here is not a window that is not open.\n";
+}
+
+const char *windowStateClause( bool stateKnown )
+{
+    // The false arm is the one that has to keep saying itself: a list of windows
+    // with no marker on any of them reads as "none of these has the keyboard"
+    // unless the answer says the desktop was never asked.
+    return stateKnown
+        ? "ACTIVE marks the focused window and iconic the minimized ones. "
+        : "no ACTIVE or iconic marker, because this desktop does not tell a "
+          "program which window has the keyboard -- a window missing those flags "
+          "is not a window that is unfocused.";
+}
+
+const char *windowCaptureClause( WindowCaptureKind kind )
+{
+    return kind == kCaptureIsWindowOwnPixels
+        ? "target=\"window\" with window=<handle or title text> asks that window "
+          "for its own pixels, so it comes back whole even where another window "
+          "covers it"
+        : "target=\"window\" with window=<handle or title text> takes the "
+          "rectangle that window occupies as the screen shows it, so whatever is "
+          "drawn on top of it is in the picture and nothing of a window hidden "
+          "behind another can be recovered from under it";
+}
+
 void findWindows( const std::vector<WindowInfo> &list,
                   const std::string &query,
                   std::vector< const WindowInfo * > &out )
