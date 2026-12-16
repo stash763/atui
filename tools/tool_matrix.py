@@ -31,11 +31,15 @@ the point of this file is to make a capability table fail loudly when it drifts:
             what they should be and how to confirm them, never as a result.
 
 Nothing in the answer is inferred from the source.  A row is either a request
-that arrived, or the row says it was not measured.
+that arrived, or the row says it was not measured.  Each request is also kept as
+`<out>/<target>.json`, because the same bytes settle claims about model-visible
+text ("does the Windows image still mention a tool that does not exist") without
+a test suite inside the image that ships.
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -43,6 +47,12 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# One wire shape, imported rather than retyped: toolscript_server.py is the file
+# that got the streamed tool-call chunks into the shape json_extract parses, and
+# a second copy of a wire format is a second way to be wrong about it.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from toolscript_server import sse_tool_call
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -107,9 +117,17 @@ class Collector:
     One endpoint, several images, so attribution is by arrival order within a
     target's window: the server is started fresh per target run, which is the
     only way a table entry can name the image it came from.
+
+    `act` makes it a scripted model rather than a silent one: a (name, args)
+    pair is answered as a tool call on the FIRST request, so the image's second
+    request carries what that tool produced.  That is how this file tells
+    "registered" from "works" -- see --act.
     """
-    def __init__(self):
+    def __init__(self, dump_to=None, act=None):
         self.seen = []
+        self.bodies = []
+        self.dump_to = dump_to
+        self.act = act
 
     def handler(self):
         outer = self
@@ -117,14 +135,31 @@ class Collector:
         class H(BaseHTTPRequestHandler):
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                names = None
+                n = len(outer.bodies)
+                # Keep the bytes. The names are the table; the whole request is
+                # what a claim about model-visible text is checked against, and a
+                # cross image has no test suite to ask -- same reasoning as
+                # tools/model_text.py, but about what the image sends rather than
+                # what it contains.  The first request keeps the plain name (it is
+                # the tool table, the thing this file exists to read); later ones
+                # are numbered so a scripted act leaves its result behind too.
+                if outer.dump_to:
+                    path = outer.dump_to if n == 0 else \
+                        outer.dump_to[:-5] + "-%d.json" % (n + 1)
+                    with open(path, "wb") as f:
+                        f.write(raw)
                 try:
                     j = json.loads(raw)
-                    names = [t["function"]["name"] for t in j.get("tools", [])]
-                    outer.seen.append(names)
                 except Exception:
-                    pass
-                blob = sse_done()
+                    j = None
+                outer.bodies.append(j)
+                if j is not None:
+                    outer.seen.append([t["function"]["name"]
+                                       for t in j.get("tools", [])])
+                if outer.act and n == 0:
+                    blob = sse_tool_call("matrix-act", outer.act[0], outer.act[1])
+                else:
+                    blob = sse_done()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(blob)))
@@ -134,6 +169,87 @@ class Collector:
             def log_message(self, *a):
                 pass
         return H
+
+    def tool_result(self):
+        """What the scripted act came back with, as the image reported it.
+
+        Read out of the request the tool result triggered: the message with
+        role "tool".  Nothing here is inferred -- the string is the one the
+        model was shown.
+        """
+        for j in self.bodies[1:]:
+            if not j:
+                continue
+            for m in j.get("messages", []):
+                if m.get("role") == "tool":
+                    return m.get("content", "")
+        return None
+
+
+def judge_act(name, result, offered, waiting=False):
+    """Read one scripted act's result the way the model read it.
+
+    Returns (line, bad).  Every string it keys on is one of the tool's own
+    answers (src/tools/windows_tool.cpp is the list for `windows`), so the
+    verdict is the image's words rather than a guess about them.
+    """
+    if result is None:
+        if waiting:
+            # An approval prompt nobody answered is not evidence about the
+            # target, so it is not allowed to be a failure either: the operator
+            # who asked for this act is the one who answers it.
+            return ("nothing came back, which is what an unanswered approval "
+                    "looks like from here -- run it at the machine", False)
+        return ("no tool result came back: the turn never ran the tool", True)
+    first = result.strip().splitlines()[0] if result.strip() else "(empty)"
+    if "unknown tool" in result:
+        return ("refused a name out of its own table: %s" % first, True)
+    if not offered:
+        return ("%s is not in this image's table, and the act asked for it" % name,
+                True)
+    if name == "windows":
+        m = re.match(r"(\d+) top-level window", result.strip())
+        if m:
+            return ("%s, %d line(s) of listing"
+                    % (m.group(0), len(result.strip().splitlines())), False)
+        if "not available on this platform" in result:
+            return ("the tool is offered and the platform says no -- a promise "
+                    "this target cannot keep: %s" % first, True)
+        if "no windows found" in result:
+            return ("the listing came back empty; in a session with no desktop "
+                    "that is the honest answer, anywhere else it is broken: %s"
+                    % first, True)
+        return ("unexpected answer: %s" % first, True)
+    if name == "get_time":
+        if result.strip().startswith(name + ":"):
+            return ("answered with an error: %s" % first, True)
+        return (first, False)
+    return (first, False)
+
+
+# Acts --act can play, and what each one proves.  Read-only observations first,
+# chosen on purpose: this mode is meant to run unattended, including on a box
+# nobody is watching, and an act that needs an approval keystroke (every hand,
+# and the screen capture) would sit waiting for one that never arrives in a pipe
+# -- the run would read as a timeout when it is really a question nobody
+# answered.  So acts that need the operator say so, and the file says it out loud
+# before starting the image.
+#
+# `windows` is the act parity needed: it is the same user32 the capture path sits
+# beside, it changes nothing, and its answer is a listing the image produced.  On
+# a quiet desktop it legitimately lists zero windows, so ask it while a window
+# worth finding is open -- the row that convinced anything was read with a notepad
+# on the screen.
+ACTS = {
+    "windows": dict(args='{"children":true}',
+                    proof="a listing, one window per line, handles included"),
+    "get_time": dict(args="{}", proof="a clock reading"),
+    "screenshot": dict(args='{"path":"tool_matrix_shot"}',
+                       proof="a BMP where the image writes it",
+                       approval=True,
+                       note="answer the approval prompt at the machine: this act "
+                            "cannot run in a pipe"),
+}
 
 
 def free_port():
@@ -160,8 +276,10 @@ def run_one(t, collector, runroot, wait=30):
 
     One endpoint per target on a port nobody else has, started fresh each time:
     that is what makes a request attributable to an image rather than to
-    whichever one talked last.  The endpoint answers with plain text and no
-    tool_calls, so being asked never becomes being executed.
+    whichever one talked last.  Without `act` the endpoint answers with plain
+    text and no tool_calls, so being asked never becomes being executed; with
+    `act` it plays the model and the image performs that one call, which is what
+    --act is for and why its allow-list is read-only (see ACTS).
     """
     d = os.path.join(runroot, t["name"])
     os.makedirs(d, exist_ok=True)
@@ -219,9 +337,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="", help="comma-separated target names")
     ap.add_argument("--list", action="store_true", help="print the table, run nothing")
+    ap.add_argument("--act", default="", metavar="NAME",
+                    help="play the model once: ask for one tool and report what "
+                         "came back (see ACTS)")
     ap.add_argument("--out", default="/tmp/opencode/tool_matrix")
     ap.add_argument("--wait", type=int, default=30)
     a = ap.parse_args()
+
+    if a.act and a.act not in ACTS:
+        print("--act: %s is not on the list.  Playable acts: %s"
+              % (a.act, ", ".join(sorted(ACTS))))
+        return 2
 
     wanted = [s for s in a.only.split(",") if s] or [t["name"] for t in TARGETS]
     rows = [t for t in TARGETS if t["name"] in wanted]
@@ -242,9 +368,19 @@ def main():
             print("%-7s %-53s not measured here -- %s"
                   % (t["name"], "(%d tools expected)" % len(t["expected"]),
                      t.get("note", "run it on the box")))
+            if a.act:
+                print("        on the box: --act %s answers whether the seam works "
+                      "there, not just whether it registered" % a.act)
             continue
-        c = Collector()
-        names, detail = run_one(t, c, a.out, a.wait)
+        act = (a.act, ACTS[a.act]["args"]) if a.act else None
+        if act and ACTS[a.act].get("approval"):
+            print("%-7s %s" % (t["name"], ACTS[a.act]["note"]))
+        c = Collector(os.path.join(a.out, t["name"] + ".json"), act=act)
+        # An act that waits for an answer at the keyboard gets a longer window
+        # than a probe run: 30 seconds is not a fair amount of time for a person
+        # to read a prompt and press a key.
+        wait = max(a.wait, 120) if (act and ACTS[a.act].get("approval")) else a.wait
+        names, detail = run_one(t, c, a.out, wait)
         exp = t["expected"]
         if names is None:
             state = "NO REQUEST%s" % ((" -- " + detail) if detail else "")
@@ -262,6 +398,13 @@ def main():
         else:
             print("%-7s %-53s FAIL expected: %s" % (t["name"], got, ", ".join(exp)))
             rc = 1
+        if act:
+            line, bad = judge_act(a.act, c.tool_result(),
+                                  names is not None and a.act in names,
+                                  waiting=bool(ACTS[a.act].get("approval")))
+            print("        act %-10s -> %s" % (a.act, line))
+            if bad:
+                rc = 1
     print("\nRows for the boxes (this host has no OS/2):")
     for t in TARGETS:
         if t["how"] == "box" and t["name"] in wanted:

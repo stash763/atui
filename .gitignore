@@ -51,6 +51,11 @@ build-nothreads/
 # BMP the self-test round-trips through (transient by design)
 atui_shot_*.bmp
 atui_screen_test.bmp
+# the windowed front's own transcript: hardwwin.cpp opens it "w" relative to
+# where the image was started, so a wine run from the repo root drops one here
+# (measured -- one appeared during a probe), while tools/win/*.sh read it from
+# the run directory they set up
+hardwwin.log
 
 # where tools/bcc/bcc-run.sh puts a compile's message: one .err per file, in the
 # directory it runs from, and the same for the one-off probes under /tmp
