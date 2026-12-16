@@ -660,13 +660,34 @@ link_win() {
 #  for both era compilers: one guard widened, and the three Borland-only places in
 #  it marked where they stand.
 #
-#  What is NOT in this image, and why: no windowed front, no desktop seam
-#  registered (without ATUI_HAVE_WIN_DESKTOP screen_none.cpp and appman_none.cpp
-#  answer "no capture, no window list", which is what platform/screen.h wants from a
-#  session with no desktop, and it is what keeps the capture tools from being
-#  offered to a model at all), and no resources: dialogs.rc is the windowed front's,
-#  while the box this image draws is TVision's own TDialog on a console screen
-#  buffer.
+#  What is NOT in this image, and why: no windowed front, and no resources:
+#  dialogs.rc is the windowed front's, while the box this image draws is TVision's
+#  own TDialog on a console screen buffer.
+#
+#  What WAS not in it, and what changed on 2026-12-16: the desktop seam.  This
+#  comment used to say the image compiles without ATUI_HAVE_WIN_DESKTOP so
+#  screen_none.cpp and appman_none.cpp answer "no capture, no window list", "which
+#  is what platform/screen.h wants from a session with no desktop".  That is a true
+#  statement about the wrong subject: it describes a session, and a Windows console
+#  session normally HAS a desktop -- the console is a window on it, which is the
+#  first thing a model would want to see.  Asking the session is what screen_win.cpp
+#  already does (captureAvailable() reads GetSystemMetrics, so a session reporting
+#  no screen still gets its "no" -- that is the code's shape, read, not measured
+#  here), so the define was not protecting anything the platform would not answer
+#  correctly, and gdi32.lib is all the link needed.
+#
+#  Measured, with tools/tool_matrix.py: 3 tools offered before, all 11 after, and
+#  the import table is still nothing newer than nt4.  And --act windows, asked of
+#  the console image with a notepad open on the wine desktop, came back
+#      0x10064 0x0 972x729 "Untitled - Notepad"  class:Notepad
+#        0x1006e 4x49 964x650 ""  class:Edit
+#        0x20072 4x699 964x26 ""  class:msctls_statusbar32
+#  -- handles, geometry and a level of children, out of a character-mode process.
+#  What is NOT measured here is the capture call inside a console-subsystem process:
+#  it is the same object code whose capture is proven in the GUI image and its one
+#  unknown is the subsystem, but an approval prompt stands between a scripted probe
+#  and a console front, so `screenshot` on the console image goes on the box list
+#  rather than being assumed.
 # --------------------------------------------------------------------
 wincon_objs="$OUT/wincon"
 
@@ -694,7 +715,8 @@ target_wincon() {
     for f in src/platform/*.cpp; do files+=("$f"); done
     echo "=== Windows console objects ==="
     echo "  ${#files[@]} files, $JOBS at a time"
-    _wcone() { win_compile_one "$1" "$wincon_objs" -DATUI_HAVE_NETWORK=1; }
+    _wcone() { win_compile_one "$1" "$wincon_objs" -DATUI_HAVE_NETWORK=1 \
+        -DATUI_HAVE_WIN_DESKTOP=1; }
     run_many "$JOBS" _wcone "${files[@]}" || return 1
     # One front, the same check the GUI list makes: the console driver and the
     # window driver define the same THardwareInfo and the linker would pick a duel
@@ -732,10 +754,14 @@ link_wincon() {
         done
         echo "library $wincon_objs/tvisionnt.lib"
         # The GUI image's gdi32/comctl32/comdlg32/uuid are window-manager libraries
-        # and this image asks for none of them; these three are what the network
-        # seam and the process/environment calls reach.
+        # and this image asks for none of them but gdi32: the desktop seam's capture
+        # path (screen_win.cpp: CreateCompatibleDC/Bitmap, BitBlt, GetDIBits) lives
+        # there, and the seam is compiled in now that this image registers it.  The
+        # other three belong to the windowed front's dialogs, which this image does
+        # not have.  These three are what the network seam and the
+        # process/environment calls reach.
         local l
-        for l in ws2_32.lib user32.lib advapi32.lib; do
+        for l in ws2_32.lib user32.lib gdi32.lib advapi32.lib; do
             echo "library $WATCOM/lib386/nt/$l"
         done
     } > "$rsp"

@@ -71,7 +71,20 @@ TARGETS = [
                    "app_send_msg", "app_wait"]),
     dict(name="wincon", how="wine", pty=True,
          image=os.path.join(ROOT, "build-ow", "wincon", "atui.exe"),
-         expected=["get_time", "edit_file", "run_command"]),
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+                   "app_launch", "app_close", "app_click", "app_set_text",
+                   "app_send_msg", "app_wait"],
+         note="measured twice, and that is the point of the row.  This image "
+              "offered 3 tools; tools/ow/build.sh now compiles it with "
+              "-DATUI_HAVE_WIN_DESKTOP=1, and the same probe reports the 11 above. "
+              "The reason it used to carry 3 -- screen_none.cpp answering for "
+              "\"a session with no desktop\" -- described a case, not this image: a "
+              "console session normally has a desktop, and screen_win.cpp asks the "
+              "session at run time (GetSystemMetrics), which is how every other "
+              "target decides it.  --act windows proves the seam works from a "
+              "character-mode process: with a notepad open it listed that window "
+              "and its children.  Capture on this row is still unproven (the "
+              "approval prompt needs a hand): --act screenshot, at the machine"),
     dict(name="era",    how="wine",
          image="/tmp/bccobj/appo/atui.exe",
          expected=None,      # no chat in this build; see the docstring
