@@ -16,6 +16,37 @@
 namespace atui {
 namespace tools {
 
+// Two phrases that cannot be shared between the families, and are marked out
+// rather than written twice.
+//
+// Both were true, and both were measured, on OS/2: PM's buttons announce a press
+// as WM_COMMAND with 0x0100, and a SPINBUTTON keeps its own text against
+// WM_SETTEXT.  Neither name belongs in a Windows image.  There is no Presentation
+// Manager for a Windows model to look up, and Windows' spin control is a different
+// control with a different class, so "SPIN-family" is not a shorter way of saying
+// anything there -- it is vocabulary from another machine, the same class of
+// defect as the `C:\OS2\E.EXE` example that core/hostenv.cpp lost an argument
+// over (`app_launch_tool.cpp` records it).  Text is what a model has.
+//
+// Spliced as macros for the reason ca4503e wrote into app_launch_tool.cpp: a
+// description split into per-platform strings lost a `}` from a JSON schema and
+// broke every build on every platform.  One text with one marked-out phrase
+// cannot lose a brace and cannot drift.
+#if defined( __OS2__ )
+#  define ATUI_CLICK_ANNOUNCERS "standard PM buttons"
+#  define ATUI_SETTEXT_REFUSERS "; SPIN-family controls keep their own text and refuse"
+#else
+// No claim about spin controls here, deliberately.  What the PM sentence said was
+// measured on PM; Windows' up-down controls were never measured with this tool on
+// this host (no Windows box in the build, and no Windows compiler on this one), so
+// the Windows text says nothing about them rather than carrying the foreign claim
+// forward or inventing a local one.  What it offers instead is the one thing that
+// is true by construction here, from the code below: a successful call reports
+// that the door answered, not that anything displayed.
+#  define ATUI_CLICK_ANNOUNCERS "standard dialog buttons"
+#  define ATUI_SETTEXT_REFUSERS ""
+#endif
+
 namespace {
 
 // Every window act starts by naming the window.
@@ -89,10 +120,10 @@ const char *AppClickTool::description() const
 {
     return "Press a control's activation for it: posts WM_COMMAND with "
            "the control's own id (as the windows tool prints in child "
-           "mode) to its owner, which is how standard PM buttons announce "
-           "a click. Only controls that answer by command id react; "
-           "windows that drive themselves by mouse messages will sit "
-           "still, and nothing is injected into their input stream.";
+           "mode) to its owner, which is how " ATUI_CLICK_ANNOUNCERS
+           " announce a click. Only controls that answer by command id "
+           "react; windows that drive themselves by mouse messages will "
+           "sit still, and nothing is injected into their input stream.";
 }
 
 const char *AppClickTool::parametersSchema() const
@@ -143,8 +174,10 @@ const char *AppSetTextTool::description() const
 {
     return "Replace a window's text through the system's marshaled "
            "WM_SETTEXT door (titles accept it; plain edit controls "
-           "usually do; SPIN-family controls keep their own text and "
-           "refuse). This is the only text-replacement door there is: "
+           "usually do" ATUI_SETTEXT_REFUSERS "). A call that succeeds "
+           "means the door answered, not that the control shows the "
+           "text: check the effect with the screenshot tool. This is "
+           "the only text-replacement door there is: "
            "typing characters into a foreign window by message is not "
            "offered because it kills targets.";
 }

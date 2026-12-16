@@ -1451,6 +1451,17 @@ int test_tool_text_names_its_own_platform()
         { "OS/2",         onOs2      },
         { "eComStation",  onOs2      },
         { "C:\\OS2",      onOs2      },
+        // Two marks for vocabulary rather than paths: measured, this list's
+        // original entries are all path- and product-shaped, and the two text
+        // defects they could not see were "standard PM buttons" and
+        // "SPIN-family controls" -- sentences that were true on PM, shipped to
+        // Windows models, and read as ordinary English to whoever wrote them.
+        // Phrase-shaped, not "PM": bare `PM` sits inside honest words.  The
+        // cross images are checked the same way by tools/model_text.py, which is
+        // the gate that actually reaches them, since they ship without a test
+        // suite; these lines hold for a Windows build that has one.
+        { "PM button",    onOs2      },
+        { "SPIN-family",  onOs2      },
         { "Windows",      onWindows || onOs2 },
         { "C:\\WINDOWS",  onWindows  },
         { "notepad",      onWindows  },

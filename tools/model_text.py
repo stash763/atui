@@ -49,11 +49,28 @@ MARKS = [
     ("os2",     "ecomstation",  "the OS/2 host brief's own words for the system"),
     ("os2",     "ibm os/2",     "likewise"),
     ("os2",     "c:os2",        "an OS/2 directory in a path example, with or without backslashes"),
+    # OS/2 *vocabulary* in a Windows image: two descriptions that were true, and
+    # measured, on PM, and named a machine a Windows model has never met -- "how
+    # standard PM buttons announce a click" (there is no Presentation Manager
+    # there) and "SPIN-family controls keep their own text" (that is the PM class
+    # name; the Windows equivalent is another control with another class).  Facts
+    # like these are the hard kind to catch, because nothing about them reads as
+    # wrong to whoever wrote them.
+    ("os2",     "pm button",    "Presentation Manager's buttons; the Windows text says dialog buttons"),
+    ("os2",     "spin-family",  "the PM control class by name; Windows' spin control is a different thing"),
     # Windows-flavoured text in an OS/2 image: the same mistake the other way.
     ("windows", "c:windows",    "a Windows directory in a path example"),
     ("windows", "notepad",      "the program the Windows example names"),
     ("windows", "win32",        "the API family by name; the PM image speaks Presentation Manager"),
 ]
+
+# Two marks this deliberately does NOT carry, and the measurement that settled it.
+# Bare `PM` and bare `VIO` are what a first pass reaches for, and both are wrong:
+# measured across all four cross images, `vio` occurs in the Windows images inside
+# `previous`, and `pm` occurs inside honest English and inside the MZ/PE headers.
+# A mark has to have no innocent reading, because a gate that cries wolf is a gate
+# somebody turns off -- which is why these two lines name the phrases, not the
+# abbreviations.
 
 
 def ascii_runs(data, min_length=6):
