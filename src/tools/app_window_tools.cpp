@@ -57,6 +57,18 @@ bool handleArg( const std::string &argumentsJson, std::string &out )
     return jsonArgText( argumentsJson, "handle", out );
 }
 
+// What the policy gets to look at for a window act: the window, which is not a
+// path and so is not something containment can place. Naming the kind is what
+// turns the approval line from "what this tool would do cannot be checked" -- true,
+// and useless next to a window handle -- into the reason a person can weigh, and
+// it is what `[permissions] desktop_acts` speaks to.
+PermissionSubject windowActSubject( const std::string &argumentsJson )
+{
+    std::string handle;
+    handleArg( argumentsJson, handle );   // same leniency as the call: see handleArg
+    return PermissionSubject( psDesktop, handle );
+}
+
 } // anonymous namespace
 
 // ---------------------------------------------------------------- close
@@ -111,6 +123,12 @@ std::string AppCloseTool::callPreview( const std::string &argumentsJson ) const
     return approvalSummary( argumentsJson );
 }
 
+PermissionSubject AppCloseTool::permissionSubject(
+    const std::string &argumentsJson ) const
+{
+    return windowActSubject( argumentsJson );
+}
+
 // ---------------------------------------------------------------- click
 
 const char *AppClickTool::name() const
@@ -163,6 +181,12 @@ std::string AppClickTool::approvalSummary( const std::string &argumentsJson ) co
 std::string AppClickTool::callPreview( const std::string &argumentsJson ) const
 {
     return approvalSummary( argumentsJson );
+}
+
+PermissionSubject AppClickTool::permissionSubject(
+    const std::string &argumentsJson ) const
+{
+    return windowActSubject( argumentsJson );
 }
 
 // ------------------------------------------------------------ set_text
@@ -221,6 +245,12 @@ std::string AppSetTextTool::approvalSummary( const std::string &argumentsJson ) 
 std::string AppSetTextTool::callPreview( const std::string &argumentsJson ) const
 {
     return approvalSummary( argumentsJson );
+}
+
+PermissionSubject AppSetTextTool::permissionSubject(
+    const std::string &argumentsJson ) const
+{
+    return windowActSubject( argumentsJson );
 }
 
 // ------------------------------------------------------------ send_msg
@@ -303,6 +333,12 @@ std::string AppSendMsgTool::approvalSummary( const std::string &argumentsJson ) 
 std::string AppSendMsgTool::callPreview( const std::string &argumentsJson ) const
 {
     return approvalSummary( argumentsJson );
+}
+
+PermissionSubject AppSendMsgTool::permissionSubject(
+    const std::string &argumentsJson ) const
+{
+    return windowActSubject( argumentsJson );
 }
 
 AppCloseTool g_appCloseTool;

@@ -110,9 +110,16 @@ PermissionSubject AppLaunchTool::permissionSubject(
 {
     std::string program;
     jsonStringArg( argumentsJson, "program", program );
-    // The always-allow gesture the shell trained: allow this program,
-    // not every program.
-    return PermissionSubject( psCommand, program );
+    // psDesktopLaunch, not psCommand: what this call starts is a program with a
+    // window, and the two rules are not the same rule. Containment still decides
+    // the ordinary case -- launching this project's own build is as unremarkable
+    // here as writing into it, and that was the answer before this kind existed
+    // -- but "outside the project" was never the reason a person should see this
+    // prompt, and the desktop switch that lets a scripted GUI check launch an
+    // installed program could not speak to a command subject. The always-allow
+    // gesture the shell trained survives: it keys on the tool name and these
+    // arguments, so it still means this program, not every program.
+    return PermissionSubject( psDesktopLaunch, program );
 }
 
 std::string AppLaunchTool::approvalSummary( const std::string &argumentsJson ) const

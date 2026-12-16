@@ -157,11 +157,20 @@ bool ScreenshotTool::requiresApproval() const
 }
 
 PermissionSubject ScreenshotTool::permissionSubject(
-    const std::string & ) const
+    const std::string &argumentsJson ) const
 {
-    // The picture is the point and the picture is the whole screen: a
-    // path subject would reason about the wrong half of the call.
-    return PermissionSubject();
+    // The picture is the point and the picture is somebody's screen, so this is a
+    // desktop act. It used to report an empty subject, which made the prompt's
+    // reason "what this tool would do cannot be checked" -- and the alternative it
+    // replaced was worse in the other direction: as a path subject, writing inside
+    // the project would have answered for the call, and where the file lands says
+    // nothing about the fact that the file is a photograph of the display.
+    //
+    // The path is still carried, because it is what the ask should name: the
+    // person deciding is deciding about a file they will be asked to open.
+    std::string path;
+    jsonStringArg( argumentsJson, "path", path );
+    return PermissionSubject( psDesktop, path );
 }
 
 std::string ScreenshotTool::approvalSummary(

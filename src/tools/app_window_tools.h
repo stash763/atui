@@ -19,6 +19,8 @@ public:
     const char *parametersSchema() const;
     std::string execute( const std::string &argumentsJson );
     bool requiresApproval() const { return true; }
+    PermissionSubject permissionSubject(
+        const std::string &argumentsJson ) const;
     std::string approvalSummary( const std::string &argumentsJson ) const;
     std::string callPreview( const std::string &argumentsJson ) const;
 };
@@ -30,6 +32,8 @@ public:
     const char *parametersSchema() const;
     std::string execute( const std::string &argumentsJson );
     bool requiresApproval() const { return true; }
+    PermissionSubject permissionSubject(
+        const std::string &argumentsJson ) const;
     std::string approvalSummary( const std::string &argumentsJson ) const;
     std::string callPreview( const std::string &argumentsJson ) const;
 };
@@ -41,6 +45,8 @@ public:
     const char *parametersSchema() const;
     std::string execute( const std::string &argumentsJson );
     bool requiresApproval() const { return true; }
+    PermissionSubject permissionSubject(
+        const std::string &argumentsJson ) const;
     std::string approvalSummary( const std::string &argumentsJson ) const;
     std::string callPreview( const std::string &argumentsJson ) const;
 };
@@ -52,6 +58,8 @@ public:
     const char *parametersSchema() const;
     std::string execute( const std::string &argumentsJson );
     bool requiresApproval() const { return true; }
+    PermissionSubject permissionSubject(
+        const std::string &argumentsJson ) const;
     std::string approvalSummary( const std::string &argumentsJson ) const;
     std::string callPreview( const std::string &argumentsJson ) const;
 };

@@ -826,6 +826,16 @@ bool &logDecisions()
     return enabled;
 }
 
+bool &desktopActsAllowed()
+{
+    // Off by default, and the environment only ever turns it *on*: the same
+    // reasoning as every other switch here is that the safe answer is the one a
+    // forgotten variable cannot change, and here the safe answer is that nothing
+    // may drive another program while nobody is watching.
+    static bool allowed = envBool( "ATUI_DESKTOP_ACTS", false );
+    return allowed;
+}
+
 std::string &decisionLogPath()
 {
     // Empty means "nowhere". settings::loadAll() points it beside the config
@@ -1193,6 +1203,102 @@ std::string allowKey( const std::string &toolName, const std::string &argumentsJ
 // problem, only a slightly surprising re-ask.
 const std::size_t kMaxAllowed = 1024;
 
+// --- desktop acts --------------------------------------------------------------
+
+// Whether the subject of a desktop act names a file rather than a window.
+//
+// These tools pass one or the other: `app_launch` a program, the window acts a
+// handle, and a capture the file the picture is to be written to. The distinction
+// is not pedantry -- a handle is `0x00A03F1`, and read as a relative path that
+// lands inside the project, which would auto-approve closing whichever window the
+// model happened to have guessed the number of.
+bool subjectNamesAFile( const std::string &value )
+{
+    if( trimmed( value ).empty() ) return false;
+    if( !core::pathAnchor( value ).empty() ) return true;   // C:\x, \\server\x
+    return value.find( '/' ) != std::string::npos ||
+           value.find( '\\' ) != std::string::npos;
+}
+
+// A program that is itself a way to run anything else.
+//
+// `app_launch` promises a program and no arguments, so the base name is the whole
+// of what starts. When that name is a shell or a script host, "drive another
+// program" means "start an interpreter", which is not a GUI act and is not what
+// the desktop-acts switch was asked for. So this one name keeps asking with the
+// switch on, and a test run that needs a shell says so through `run_command`,
+// where the command's own rules apply to it.
+bool programIsAShellOrHost( const std::string &program )
+{
+    std::string name = lowered( program );
+    const std::size_t slash = name.find_last_of( "/\\" );
+    if( slash != std::string::npos ) name = name.substr( slash + 1 );
+    const std::size_t dot = name.find( '.' );
+    if( dot != std::string::npos ) name = name.substr( 0, dot );
+
+    static const char *kHosts[] = {
+        "cmd", "command", "4os2", "os2", "powershell", "pwsh", "wsh", "cscript",
+        "wscript", "mshta", "rundll32", "regsvr32", "sh", "bash", "dash", "ksh",
+        "pdksh", "zsh", "csh", "tcsh", "fish", "expect"
+    };
+    for( std::size_t i = 0; i < sizeof kHosts / sizeof kHosts[0]; ++i )
+    {
+        if( name == kHosts[ i ] ) return true;
+    }
+    return false;
+}
+
+// The answer for an act on the desktop: a capture, a click, a closed window, or
+// a started program.
+//
+// Nothing above decides these, because containment is a rule about files and
+// clicking a button is neither inside nor outside a directory. One act in the
+// family is different, and only in one respect: starting a program that this
+// project contains is as unremarkable as editing a file it contains, and that was
+// the answer `app_launch` gave before it had a kind of its own. It is the program
+// that earns it -- not the path -- which is why `screenshot`'s output directory
+// does not buy anything with it.
+//
+// With none of that deciding, the switch answers, and without the switch every
+// one of these asks. The reason text is part of the design: before these calls had
+// a kind, half of them reported "what this tool would do cannot be checked", which
+// is true of a window handle in the way that nothing is checkable about a person's
+// desktop, and tells the person at the keyboard nothing to weigh.
+Permission decideDesktopAct( const PermissionSubject &subject )
+{
+    Permission p;
+    const std::string value = trimmed( subject.value );
+    p.detail = value;
+
+    const bool launch = ( subject.kind == psDesktopLaunch );
+    const bool host = launch && programIsAShellOrHost( value );
+
+    if( launch && !host && subjectNamesAFile( value ) &&
+        pathInsideProject( value ) )
+    {
+        p.outcome = poRun;
+        p.rung    = prPathInside;
+        p.reason  = "the program is inside the project";
+        return p;
+    }
+    if( desktopActsAllowed() && !host )
+    {
+        p.outcome = poRun;
+        p.rung    = prDesktopAct;
+        p.reason  = "desktop acts run unattended ([permissions] desktop_acts)";
+        return p;
+    }
+    p.outcome = poAsk;
+    p.rung    = prDesktopAct;
+    p.reason  = host
+        ? std::string( "it starts a shell or script host, which the "
+                       "desktop-acts switch does not unlock" )
+        : std::string( launch ? "it starts a program on this desktop"
+                              : "it reads or drives another program on this "
+                                "desktop" );
+    return p;
+}
+
 } // namespace permissions_local
 using namespace permissions_local;
 
@@ -1247,8 +1353,14 @@ Permission decide( const PermissionSubject &subject, const EffectPlan *plan )
     }
 
     // 3. A tool whose call cannot be inspected is never run unattended - an
-    //    unknown effect is the definition of not-knowing.
-    if( subject.kind == psUnknown || trimmed( subject.value ).empty() )
+    //    unknown effect is the definition of not-knowing. A desktop act is exempt
+    //    from the empty-value half of this: what a capture with no destination
+    //    named, or an act on a window whose handle arrived unquoted, would do is
+    //    fixed by the tool, so nothing is missing when no argument names it. The
+    //    rung is about kinds, not about empty strings.
+    if( subject.kind == psUnknown ||
+        ( subject.kind != psDesktop && subject.kind != psDesktopLaunch &&
+          trimmed( subject.value ).empty() ) )
     {
         p.outcome = poAsk;
         p.rung    = prUnknownCall;
@@ -1272,6 +1384,11 @@ Permission decide( const PermissionSubject &subject, const EffectPlan *plan )
         p.detail  = deniedPath;
         return p;
     }
+
+    // A desktop act is a different question from a file or a command line, and it
+    // is answered here rather than further down so it cannot borrow either rule.
+    if( subject.kind == psDesktop || subject.kind == psDesktopLaunch )
+        return decideDesktopAct( subject );
 
     if( subject.kind == psPath )
     {

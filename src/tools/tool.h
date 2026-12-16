@@ -20,11 +20,28 @@ namespace tools {
 // tool hands over a command line, which is a much weaker thing to reason about -
 // sh is not confined by a working directory. A tool that reports psUnknown is
 // always asked about, because the policy cannot say what it would do.
-enum PermissionSubjectKind { psUnknown = 0, psPath = 1, psCommand = 2 };
+// A desktop act (psDesktop) is neither: its effect is on the desktop -- a picture
+// of the display, a click in someone else's window, a text field in a program this
+// project has never heard of. No path contains any of that, and it is its own kind
+// precisely so it cannot borrow a rule: "inside the project" says nothing about
+// clicking a button, and a desktop act must not be able to talk its way into the
+// file rule.
+//
+// Starting a program (psDesktopLaunch) is the family's one member that containment
+// means anything about -- the program this project asked for is the program the
+// project authorized -- and it is a different kind for that reason. A *path* is
+// what it differs on, so the split is where the distinction has to live: an
+// in-tree file for a screenshot to write says nothing about whose screen the
+// picture is of, and reading someone's display is not made local by the directory
+// it lands in.
+enum PermissionSubjectKind {
+    psUnknown = 0, psPath = 1, psCommand = 2,
+    psDesktop = 3, psDesktopLaunch = 4
+};
 
 struct PermissionSubject {
     PermissionSubjectKind kind;
-    std::string value;      // the path, or the command line
+    std::string value;      // the path, the command line, or what is acted on
 
     PermissionSubject() : kind( psUnknown ) {}
     PermissionSubject( PermissionSubjectKind k, const std::string &v )

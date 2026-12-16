@@ -8,6 +8,20 @@
 //   [permissions]
 //   mode          = agent      # ask_all | exact | agent
 //   network       = agent      # agent | ask | allow
+//   desktop_acts  = false      # true runs the tools that touch OTHER PROGRAMS
+//                              # on this desktop -- app_launch, app_close,
+//                              # app_click, app_set_text, app_send_msg and
+//                              # screenshot -- without asking. The environment's
+//                              # ATUI_DESKTOP_ACTS seeds it first, and this line
+//                              # wins over that. For a scripted GUI
+//                              # check or a test run; a person at the keyboard
+//                              # should leave it false. It unlocks nothing else:
+//                              # hooks, credential files, publishing, writes
+//                              # outside the project and `mode = ask_all` all
+//                              # still ask, and a launch of a shell or script host
+//                              # (cmd, 4os2, powershell, sh) still asks, because
+//                              # that is not a GUI act. A launch of a program
+//                              # inside the project runs either way.
 //   judge_model   = mini-q4    # empty = the active provider's model
 //   judge_seconds = 5          # how long one judgement may take
 //   log           = true       # append each decision to permissions.log

@@ -2434,6 +2434,76 @@ int test_window_promises_match_the_seam()
     return 0;
 }
 
+// Which tools of the desktop family ask, and what they show the policy when they
+// do.
+//
+// The family changed posture here, and a posture is exactly the kind of promise a
+// test has to hold: `app_wait` used to ask a person's permission to sleep, which
+// is not a question and trains the answer "yes" into every prompt beside it. The
+// window acts used to report no subject at all, so the prompt's reason for asking
+// was "what this tool would do cannot be checked" -- true of a window handle in
+// the only way that is useless. Both are asserted per tool rather than by walking
+// the registry, because the registry holds a different set on every image and the
+// point is what each of these four or six tools does, on the target that has it.
+int test_desktop_acts_ask_by_name()
+{
+    // Which tool reports what to the policy. The pairs are the promise: the kind
+    // says which rule answers, and the value says what the prompt names.
+    struct Case {
+        atui::tools::Tool *tool;
+        const char *args;
+        atui::tools::PermissionSubjectKind kind;
+        const char *value;
+    };
+    atui::tools::AppWaitTool    wait;
+    atui::tools::AppCloseTool   closeTool;
+    atui::tools::AppClickTool   clickTool;
+    atui::tools::AppSetTextTool textTool;
+    atui::tools::AppSendMsgTool msgTool;
+    atui::tools::AppLaunchTool  launchTool;
+    atui::tools::WindowsTool    listed;
+    atui::tools::ScreenshotTool shot;
+
+    // A delay is not a sensitive act: it changes nothing, and the clamp in
+    // execute() is the only bound it needs. It used to ask -- "wait 40 ms?" is a
+    // prompt with no question in it, and it made an automated act stop at a
+    // dialog nobody was watching.
+    if( wait.requiresApproval() ) return -1;
+
+    // A listing is a read of the desktop, not a change to it.
+    if( listed.requiresApproval() ) return -2;
+
+    const Case cases[] = {
+        { &closeTool, "{\"handle\":\"0x00A03F1\"}",
+          atui::tools::psDesktop, "0x00A03F1" },
+        { &clickTool, "{\"handle\":\"0x00A03F1\"}",
+          atui::tools::psDesktop, "0x00A03F1" },
+        { &textTool,  "{\"handle\":\"0x00A03F1\",\"text\":\"x\"}",
+          atui::tools::psDesktop, "0x00A03F1" },
+        { &msgTool,   "{\"handle\":\"0x00A03F1\",\"message\":273}",
+          atui::tools::psDesktop, "0x00A03F1" },
+        // A capture is a desktop act whose named thing is a file -- the file the
+        // picture goes to, which is what the ask is about, and deliberately not a
+        // path subject, which would let an in-tree destination answer for it.
+        { &shot,      "{\"target\":\"window\",\"window\":\"0x00A03F1\","
+                      "\"path\":\"shots/one.bmp\"}",
+          atui::tools::psDesktop, "shots/one.bmp" },
+        // A launch is the one act containment means something about, which is the
+        // whole difference between this kind and the one above.
+        { &launchTool, "{\"program\":\"C:\\\\HAT\\\\CALC.EXE\"}",
+          atui::tools::psDesktopLaunch, "C:\\HAT\\CALC.EXE" },
+    };
+    for( std::size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i )
+    {
+        if( !cases[ i ].tool->requiresApproval() ) return -3;
+        const atui::tools::PermissionSubject s =
+            cases[ i ].tool->permissionSubject( cases[ i ].args );
+        if( s.kind != cases[ i ].kind ) return -4;
+        if( s.value != cases[ i ].value ) return -5;
+    }
+    return 0;
+}
+
 // --- call previews (what the transcript keeps of a tool call) -----------------
 
 int test_tool_call_previews()
@@ -2532,12 +2602,17 @@ public:
           logOn_( atui::tools::logDecisions() ),
           logPath_( atui::tools::decisionLogPath() ),
           model_( atui::tools::judgeModelOverride() ),
+          desktop_( atui::tools::desktopActsAllowed() ),
           root_( atui::tools::projectRoot() )
     {
         atui::tools::clearPlanCache();
         // Policy tests are about the policy. The undo journal is a real
         // filesystem side effect, and rung 16 is covered by its own tests.
         atui::core::journal::enabled() = false;
+        // And the desktop switch is off, whatever the machine this test runs on
+        // said in its own atui.ini or environment: a test that inherits it on
+        // would pass here and mean nothing there.
+        atui::tools::desktopActsAllowed() = false;
     }
     ~PermissionGuard()
     {
@@ -2547,6 +2622,7 @@ public:
         atui::tools::logDecisions()     = logOn_;
         atui::tools::decisionLogPath()  = logPath_;
         atui::tools::judgeModelOverride() = model_;
+        atui::tools::desktopActsAllowed() = desktop_;
         atui::tools::setProjectRoot( root_ );
         atui::tools::clearPlanCache();
     }
@@ -2556,6 +2632,7 @@ private:
     atui::tools::NetworkPolicy  net_;
     int seconds_;
     bool logOn_;
+    bool desktop_;
     std::string logPath_, model_, root_;
 };
 
@@ -3246,6 +3323,114 @@ int test_permission_decide_commands()
     // so the agent is not asked to describe it either.
     d = atui::tools::decide( cmdOf( "powershell -nop -enc SQBFAFgA" ), &good );
     if( d.rung != atui::tools::prUnverified ) return -22;
+    return 0;
+}
+
+// The desktop acts: what asks, what `[permissions] desktop_acts` unlocks, and
+// what neither of them touches.
+//
+// Both directions are asserted because the switch exists for machines this suite
+// does not run on. A switch only ever observed letting things through would show
+// nothing if it let through more than it says it does -- and the promise in its
+// documentation is entirely about the things it still refuses.
+int test_permission_desktop_acts()
+{
+    PermissionGuard guard;
+    ScratchTree s;
+    if( !s.ok ) return -1;
+
+    atui::tools::permissionMode() = atui::tools::pmExact;
+    const atui::tools::PermissionSubject handle =
+        atui::tools::PermissionSubject( atui::tools::psDesktop, "0x00A03F1" );
+    const atui::tools::PermissionSubject outsideProgram =
+        atui::tools::PermissionSubject( atui::tools::psDesktopLaunch,
+                                        "/usr/bin/xclock" );
+
+    // Off, which is how every build ships (the guard made sure the machine
+    // asking did not have it on).
+    if( atui::tools::desktopActsAllowed() ) return -1;
+
+    atui::tools::Permission d = atui::tools::decide( handle );
+    if( d.outcome != atui::tools::poAsk ||
+        d.rung != atui::tools::prDesktopAct ) return -2;
+    // The reason says what the call is. Before these tools had a kind of their
+    // own, half of them answered "what this tool would do cannot be checked",
+    // which is no help next to a window handle.
+    if( !containsSub( d.reason, "another program" ) ) return -3;
+    // A handle is not a path. Read as one it lands inside the project, and
+    // closing windows would then run unattended on a hex number.
+    if( atui::tools::decide( handle ).outcome != atui::tools::poAsk ) return -4;
+    if( atui::tools::decide( outsideProgram ).outcome != atui::tools::poAsk )
+        return -5;
+
+    // The project's own program runs with the switch off: that answer comes from
+    // containment, and it was the answer before this kind existed.
+    d = atui::tools::decide( atui::tools::PermissionSubject(
+        atui::tools::psDesktopLaunch, "sub/nested.txt" ) );
+    if( d.outcome != atui::tools::poRun || d.rung != atui::tools::prPathInside )
+        return -6;
+    // A bare name is not a path and is not containment-decided, even with a file
+    // of that name sitting in the project: `app_launch notepad` is a PATH lookup,
+    // and where the program would come from cannot be known from here. This is the
+    // boundary of subjectNamesAFile, so it is asserted rather than assumed.
+    d = atui::tools::decide( atui::tools::PermissionSubject(
+        atui::tools::psDesktopLaunch, "nested.txt" ) );
+    if( d.outcome != atui::tools::poAsk ||
+        d.rung != atui::tools::prDesktopAct ) return -7;
+    // The same in-tree path as a capture's destination buys nothing: the file's
+    // location is not what makes a picture of the display acceptable.
+    d = atui::tools::decide( atui::tools::PermissionSubject(
+        atui::tools::psDesktop, "sub/nested.txt" ) );
+    if( d.outcome != atui::tools::poAsk ||
+        d.rung != atui::tools::prDesktopAct ) return -8;
+
+    // On.
+    atui::tools::desktopActsAllowed() = true;
+    d = atui::tools::decide( handle );
+    if( d.outcome != atui::tools::poRun ||
+        d.rung != atui::tools::prDesktopAct ) return -9;
+    // Named in the reason, because the decision log is where anyone finds out
+    // later what let this run.
+    if( !containsSub( d.reason, "desktop_acts" ) ) return -10;
+    if( atui::tools::decide( outsideProgram ).outcome != atui::tools::poRun )
+        return -11;
+    if( atui::tools::decide( atui::tools::PermissionSubject(
+            atui::tools::psDesktop, "sub/nested.txt" ) ).outcome !=
+        atui::tools::poRun ) return -12;
+
+    // A shell or a script host is not a GUI act and the switch does not stretch
+    // to it: with the switch on, launching `cmd` is a way to run anything, which
+    // is a permission nobody asked for when they wanted to click a button. Case
+    // folded, because the platform that has 4OS2.EXE does not fold the name when
+    // it runs it either.
+    const char *kHosts[] = { "/bin/sh", "cmd.exe", "C:\\WINNT\\system32\\cmd.exe",
+                             "4OS2.EXE", "POWERSHELL.EXE" };
+    for( std::size_t i = 0; i < sizeof kHosts / sizeof kHosts[0]; ++i )
+    {
+        d = atui::tools::decide( atui::tools::PermissionSubject(
+            atui::tools::psDesktopLaunch, kHosts[ i ] ) );
+        if( d.outcome != atui::tools::poAsk ||
+            d.rung != atui::tools::prDesktopAct ) return -13;
+        if( !containsSub( d.reason, "shell" ) ) return -14;
+    }
+
+    // "Asking before every tool call" is a promise about every sensitive call, so
+    // the switch does not outrank it.
+    atui::tools::permissionMode() = atui::tools::pmAskAll;
+    if( atui::tools::decide( handle ).rung != atui::tools::prModeAskAll )
+        return -15;
+    atui::tools::permissionMode() = atui::tools::pmExact;
+
+    // And it reaches nothing else. Files, commands and the deny list are decided
+    // by rules this switch does not stand in front of.
+    if( atui::tools::decide( pathOf( s.base + "/outside.txt" ) ).outcome !=
+        atui::tools::poAsk ) return -16;
+    if( atui::tools::decide( cmdOf( "make -C . test" ) ).outcome !=
+        atui::tools::poAsk ) return -17;
+    if( atui::tools::decide( pathOf( ".env" ) ).rung != atui::tools::prDenyList )
+        return -18;
+    if( atui::tools::decide( atui::tools::PermissionSubject() ).rung !=
+        atui::tools::prUnknownCall ) return -19;
     return 0;
 }
 
@@ -4044,6 +4229,24 @@ int test_settings_permissions()
     writeFile( path, "[ui]\ntheme = dark\n" );
     if( !atui::settings::loadAll() ) return -19;
     if( atui::tools::judgeModelOverride() != "tiny-reader" ) return -20;
+
+    // The desktop-acts switch: read, kept against a value that is neither yes nor
+    // no, and written out again even when it is off, because a switch nobody can
+    // find in the file is a switch that gets invented wrong.
+    writeFile( path, "[permissions]\ndesktop_acts = true\n" );
+    if( !atui::settings::loadAll() ) return -21;
+    if( !atui::tools::desktopActsAllowed() ) return -22;
+    writeFile( path, "[permissions]\ndesktop_acts = maybe\n" );
+    if( !atui::settings::loadAll() ) return -23;
+    if( !atui::tools::desktopActsAllowed() ) return -24;   // unchanged, not off
+    writeFile( path, "[permissions]\ndesktop_acts = off\n" );
+    if( !atui::settings::loadAll() ) return -25;
+    if( atui::tools::desktopActsAllowed() ) return -26;
+    if( !atui::settings::saveAll() ) return -27;
+    atui::settings::IniFile desktopSaved( path );
+    if( !desktopSaved.load() ) return -28;
+    if( desktopSaved.getBool( "permissions", "desktop_acts", true ) ) return -29;
+
     std::remove( path.c_str() );
     return 0;
 }
@@ -4168,6 +4371,8 @@ void init()
                    &test_number_arguments_take_both_spellings );
     register_test( "windows: its promises match the seam",
                    &test_window_promises_match_the_seam );
+    register_test( "desktop acts: which tools ask, and as what",
+                   &test_desktop_acts_ask_by_name );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );
@@ -4189,6 +4394,8 @@ void init()
                    &test_permission_decide_files );
     register_test( "permission: decide commands",
                    &test_permission_decide_commands );
+    register_test( "permission: desktop acts and the switch",
+                   &test_permission_desktop_acts );
     register_test( "permission: agent plans",
                    &test_permission_agent_plans );
     register_test( "permission: plan cache", &test_permission_plan_cache );

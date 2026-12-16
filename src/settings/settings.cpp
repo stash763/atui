@@ -114,6 +114,11 @@ bool loadAll()
         ini.getInt( "permissions", "judge_seconds", tools::judgeSeconds() ) );
     tools::logDecisions() = ini.getBool( "permissions", "log",
                                          tools::logDecisions() );
+    // The one switch here that turns an ask into a run. `getBool` leaves the
+    // default alone for a value it does not recognise, so a typo in this line
+    // cannot unlock a desktop by accident.
+    tools::desktopActsAllowed() = ini.getBool( "permissions", "desktop_acts",
+                                               tools::desktopActsAllowed() );
     // The audit trail lives beside the config file it is configured in. Decisions
     // are written as they are made, so this is just where to put them.
     tools::decisionLogPath() =
@@ -259,6 +264,10 @@ bool saveAll()
                    tools::judgeModelOverride() );
     ini.setInt( "permissions", "judge_seconds", tools::judgeSeconds() );
     ini.setBool( "permissions", "log", tools::logDecisions() );
+    // Written even when false, because a switch nobody can find is a switch that
+    // gets invented wrong: the line, with its default, is how anyone discovers
+    // what this file can say.
+    ini.setBool( "permissions", "desktop_acts", tools::desktopActsAllowed() );
 
     ini.setBool( "undo", "enabled", core::journal::enabled() );
     ini.setString( "undo", "dir", core::journal::directory() );

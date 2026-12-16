@@ -77,6 +77,28 @@ bool           &logDecisions();
 std::string    &decisionLogPath();
 std::string    &judgeModelOverride();    // empty = the active provider's model
 
+// Whether tools that touch *another program* on this desktop may run unattended.
+//
+// These are the desktop acts: `app_launch`, `app_close`, `app_click`,
+// `app_set_text`, `app_send_msg` and `screenshot`. None of them is answerable by
+// containment -- clicking a button in a text editor is neither inside nor outside
+// a directory, and neither is a picture of it -- so they asked every time, which
+// is correct for a person at the keyboard and makes them untestable by anything
+// without one. This is the deliberate unlock for a test run or a scripted GUI
+// check: with it on, a desktop act runs, and the decision log says so by name.
+//
+// It is off by default, it is not turned on by any mode (so `mode = agent` does
+// not imply it), and it unlocks nothing else: a hook, a credential file, an
+// exfiltration shape and a write outside the project keep asking with this on,
+// because those are decided by rules this switch does not reach. Nor does it
+// stretch to starting a shell or a script host -- `cmd`, `4os2`, `powershell`,
+// `sh` -- because with a shell this switch would mean "run anything", and that is
+// a different permission from driving a window. A desktop act that starts a
+// program *inside* the project still runs by the ordinary containment rule, with
+// or without it, and `screenshot`'s output path deliberately does not: an in-tree
+// file for the picture to land in says nothing about whose screen it is of.
+bool &desktopActsAllowed();
+
 // Names for the UI and the log, and their inverses for the config file. Unknown
 // names return false so a typo in the INI keeps the default instead of silently
 // picking a policy.
@@ -235,7 +257,8 @@ enum PermissionRung {
     prPlanCleared   = 13,  // described, contained, and nothing was flagged
     prSessionAllowed = 14, // the user allowed this exact call for the run
     prPublish       = 15,  // git push, npm publish, scp...: another machine
-    prNoUndoNet     = 16   // a write the undo journal cannot cover
+    prNoUndoNet     = 16,  // a write the undo journal cannot cover
+    prDesktopAct    = 17   // an act on another program's windows; see desktopActsAllowed()
 };
 
 // What the policy makes of one call.

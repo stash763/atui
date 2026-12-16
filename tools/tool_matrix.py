@@ -34,6 +34,19 @@ that arrived, or the row says it was not measured.  Each request is also kept as
 `<out>/<target>.json`, because the same bytes settle claims about model-visible
 text ("does the Windows image still mention a tool that does not exist") without
 a test suite inside the image that ships.
+
+`--act` is the other half: it plays the model once and lets the image perform that
+one call, which is the only way to learn what a capability *does* rather than that it
+registered.  Acts that touch a desktop ask a person first, so an act run writes
+`[permissions] mode = exact` and `desktop_acts = true` into the config it hands each
+image, and says so on the way past -- without that the act stops at an approval
+prompt, the endpoint sees one request, and the row reads as a target that never
+answered.  `--ask-every` leaves the switch off, for when the question is the thing
+being measured.  Both are worth running: "the switch is what changed the answer" is
+a fact about the target, not about the harness.  Each target's directory is the
+record of its own run -- the atui.ini it was given, the permissions.log it wrote, and
+any artifact the act left behind (a capture is read back from disk and compared with
+the size the image claimed).
 """
 import argparse
 import json
@@ -73,12 +86,21 @@ TARGETS = [
               "window's own pixels, whole under an overlap, where they say the "
               "screen under the rectangle.  Both arms of that promise have now been "
               "seen from outside a test suite; the os2pm arm is the third and last "
-              "and needs the box."),
+              "and needs the box.  --act screenshot ran unattended on 2026-12-16 "
+               "with the desktop switch unlocked and wrote a 1536x1024 BMP "
+               "whose own header agreed with the size it reported."),
     dict(name="win",    how="wine",
          image=os.path.join(ROOT, "build-ow", "win", "atui.exe"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
                    "app_launch", "app_close", "app_click", "app_set_text",
-                   "app_send_msg", "app_wait"]),
+                   "app_send_msg", "app_wait"],
+         note="measured under wine: 11 tools.  --act screenshot ran "
+              "unattended on 2026-12-16 with the desktop switch unlocked "
+              "and wrote a 1536x1024 BMP, the size its answer claimed, by "
+              "the recipe wincon and era share -- BitBlt from the screen DC "
+              "over the rectangle, which is the framebuffer rather than the "
+              "window's own bits, so whatever covers the window is what "
+              "arrives."),
     dict(name="wincon", how="wine", pty=True,
          image=os.path.join(ROOT, "build-ow", "wincon", "atui.exe"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
@@ -93,8 +115,10 @@ TARGETS = [
               "session at run time (GetSystemMetrics), which is how every other "
               "target decides it.  --act windows proves the seam works from a "
               "character-mode process: with a notepad open it listed that window "
-              "and its children.  Capture on this row is still unproven (the "
-              "approval prompt needs a hand): --act screenshot, at the machine"),
+              "and its children.  Capture from a character-mode process is proven now "
+              "too, which it could not be before the desktop switch existed: "
+              "--act screenshot ran unattended on 2026-12-16 and wrote a "
+              "1536x1024 BMP, the size it claimed"),
     dict(name="era",    how="wine",
          image="/tmp/bccobj/appo/atui.exe",
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
@@ -103,7 +127,9 @@ TARGETS = [
          note="measured under wine, of the image tools/bcc/bcc-run.sh gui-app "
               "links today (BCC_NET=1 is the default as of 2026-12-16): 11 tools, "
               "and --act windows listed its own window ACTIVE plus a notepad.  "
-              "Before that flip this row read \"no request at all\" -- not a "
+              "--act screenshot ran unattended on 2026-12-16 and wrote a "
+              "1536x1024 BMP, so the capture reaches the screen from a "
+              "BC5-linked image as well.  Before that flip this row read \"no request at all\" -- not a "
               "missing backend, the network compiled out.  The path is gui-app's "
               "object cache rather than build-ow, so the row is only as fresh as "
               "the last gui-app run; if it answers 3 or nothing, rebuild before "
@@ -131,6 +157,26 @@ name = matrix
 base_url = http://{host}:{port}/v1
 model = matrix
 temperature = 0.0
+{permissions}"""
+
+# What an --act run writes into the config it hands the image, and why it is worth
+# two lines.
+#
+# A desktop act -- a capture, a click, a launch -- asks a person, which is right in
+# front of a person and means the act cannot be measured from a pipe at all: the
+# run stops at a dialog, the endpoint sees one request, and the row reads as a
+# target that never answered.  `[permissions] desktop_acts` is the switch built for
+# exactly this: the acts run, and the decision log carries the reason naming the
+# switch.  `mode = exact` has to come with it, because `mode = ask_all` is a promise
+# to ask about everything and a test switch does not outrank that.
+#
+# It goes in the file rather than the environment for one reason: atui.ini in the
+# run directory is the record of what that image was run with, and a capability
+# inherited from whoever typed the command is not a record.
+PERMISSIONS_UNLOCKED = """
+[permissions]
+mode = exact
+desktop_acts = true
 """
 
 # A plain content answer, streamed in the shape json_extract reads, with no
@@ -263,46 +309,109 @@ def judge_act(name, result, offered, waiting=False):
         if "waited" in result:
             return (first, False)
         return ("the number did not arrive as a number: %s" % first, True)
+    if name == "screenshot":
+        # The pixels are not the evidence; the size the image says it captured is.
+        # A shot of a desktop is a rectangle, and a rectangle of the wrong size or
+        # of no size at all is a bug worth catching from here.
+        m = re.match(r"saved (.+?) \((\d+)x(\d+) BMP\)", result.strip())
+        if m:
+            return ("%s -> %sx%s" % (m.group(1), m.group(2), m.group(3)), False)
+        if "not available on this platform" in result:
+            return ("the tool is offered and the platform says no -- a promise "
+                    "this target cannot keep: %s" % first, True)
+        return ("unexpected answer: %s" % first, True)
     return (first, False)
 
 
-# Acts --act can play, and what each one proves.  Read-only observations first,
-# chosen on purpose: this mode is meant to run unattended, including on a box
-# nobody is watching, and an act that needs an approval keystroke (every hand,
-# and the screen capture) would sit waiting for one that never arrives in a pipe
-# -- the run would read as a timeout when it is really a question nobody
-# answered.  So acts that need the operator say so, and the file says it out loud
-# before starting the image.
+# Acts --act can play, and what each one proves.  The read-only observations come
+# first and on purpose: `windows` and `get_time` change nothing, so they can be run
+# anywhere by anybody.  The rest do change something, and running them unattended
+# is a decision the operator makes by asking for the act at all -- which is why
+# --act now unlocks the desktop acts in the config it writes (see
+# PERMISSIONS_UNLOCKED) and says so on the way past.  `--ask-every` puts the
+# questions back, for the case where the question is what is being measured.
 #
 # `windows` is the act parity needed: it is the same user32 the capture path sits
-# beside, it changes nothing, and its answer is a listing the image produced.  On
-# a quiet desktop it legitimately lists zero windows, so ask it while a window
-# worth finding is open -- the row that convinced anything was read with a notepad
-# on the screen.
+# beside, it changes nothing, and its answer is a listing the image produced.  On a
+# quiet desktop it legitimately lists zero windows, so ask it while a window worth
+# finding is open -- the row that convinced anything was read with a notepad on the
+# screen.
 ACTS = {
     "windows": dict(args='{"children":true}',
                     proof="a listing, one window per line, handles included"),
     "get_time": dict(args="{}", proof="a clock reading"),
     # A number sent as a JSON number, which is the spelling that used to be
-    # refused: `{"ms":40}` answered `"ms" is required` until the argument
-    # reader learned that 150 and "40" are one number -- and, until the same
-    # fix, its approval prompt read "wait  ms", because the prompt parsed the
-    # argument more strictly than the call did.
+    # refused: `{"ms":40}` answered `"ms" is required` until the argument reader
+    # learned that 150 and "40" are one number -- and, until the same fix, its
+    # approval prompt read "wait  ms", because the prompt parsed the argument more
+    # strictly than the call did.
     #
-    # The tool asks permission, so in a pipe this act stops at that question:
-    # the dialog is where the evidence is ("wait 40 ms" with a number in it),
-    # and a dialog is something a person reads at the machine.
+    # It no longer asks to sleep. It used to, which meant the only evidence this
+    # act could produce in a pipe was a dialog box reading "wait 40 ms": enough to
+    # see that the number arrived, and nothing else -- no result, no cap, no
+    # timing.  Now the tool's own answer is the evidence.
     "app_wait": dict(args='{"ms":40}',
-                     proof="the confirm dialog names the milliseconds it was sent",
-                     approval=True,
-                     note="answer the approval prompt at the machine: this act "
-                          "cannot run in a pipe, and its Yes button is the answer"),
-    "screenshot": dict(args='{"path":"tool_matrix_shot"}',
-                       proof="a BMP where the image writes it",
-                       approval=True,
-                       note="answer the approval prompt at the machine: this act "
-                            "cannot run in a pipe"),
+                     proof="app_wait: waited 40 ms"),
+    # The capture is the one act that both proves the seam reaches the screen and
+    # puts a picture of it in a file, so it is the act the switch exists for: run
+    # unlocked it answers with the size of the desktop it found, and the file is
+    # then read back from disk and compared with that answer.
+    #
+    # {dir} is the target's run directory, spelled the way that image spells a
+    # drive. It has to be absolute: atui chdirs to --root at start-up, so a
+    # relative path in an argument puts the picture in the repository instead of
+    # beside the record of the run that made it -- which is how the first
+    # unattended capture of this row's making arrived in the source tree.
+    "screenshot": dict(args='{"path":"{dir}/tool_matrix_shot.bmp"}',
+                       proof="saved <path> (WxH BMP), and a BMP of that size",
+                       unlocks=True),
 }
+
+
+def bmp_size(path):
+    """The pixel size a BMP's own header states, or None if it is not one.
+
+    Read from the file rather than trusted from the tool's answer: the whole point
+    of checking the artifact is that the answer is a sentence and the file is not.
+    Height is signed in a DIB header -- negative means top-down rows -- and a
+    picture is the same size either way, so only its magnitude is compared.
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(26)
+    except OSError:
+        return None
+    if len(head) < 26 or head[:2] != b"BM":
+        return None
+    w = int.from_bytes(head[18:22], "little", signed=True)
+    h = int.from_bytes(head[22:26], "little", signed=True)
+    return (w, abs(h))
+
+
+def check_shot(result, rundir):
+    """Compare what the capture said with the file the image left behind.
+
+    Returns (line, bad).  `result` is the tool's answer and `rundir` the host path
+    of the directory the image ran in, which is where an absolute {dir} path put
+    the picture.
+    """
+    m = re.search(r"saved (\S+) \((\d+)x(\d+) BMP\)", result or "")
+    if not m:
+        return ("the answer names no saved file: %s"
+                % ((result or "").strip().splitlines() or ["(empty)"])[0], True)
+    claimed = (int(m.group(2)), int(m.group(3)))
+    path = os.path.join(rundir, os.path.basename(m.group(1)))
+    on_disk = bmp_size(path)
+    if on_disk is None:
+        return ("says it saved %s; no BMP readable at %s"
+                % (m.group(1), path), True)
+    if on_disk != claimed:
+        return ("the file's header says %dx%d and the tool said %dx%d: the answer "
+                "and the artifact disagree"
+                % (on_disk[0], on_disk[1], claimed[0], claimed[1]), True)
+    return ("%s is %dx%d on disk as claimed, %d bytes"
+            % (os.path.basename(path), on_disk[0], on_disk[1],
+               os.path.getsize(path)), False)
 
 
 def free_port():
@@ -324,7 +433,7 @@ def serve(port, stop, collector):
     httpd.server_close()
 
 
-def run_one(t, collector, runroot, wait=30):
+def run_one(t, collector, runroot, wait=30, unlock=False):
     """Ask one image and return (names|None, detail).
 
     One endpoint per target on a port nobody else has, started fresh each time:
@@ -332,14 +441,17 @@ def run_one(t, collector, runroot, wait=30):
     whichever one talked last.  Without `act` the endpoint answers with plain
     text and no tool_calls, so being asked never becomes being executed; with
     `act` it plays the model and the image performs that one call, which is what
-    --act is for and why its allow-list is read-only (see ACTS).
+    --act is for, why an act that touches the desktop needs the switch unlocked
+    (see PERMISSIONS_UNLOCKED) and what `--ask-every` is for when the question is
+    the thing being measured.
     """
     d = os.path.join(runroot, t["name"])
     os.makedirs(d, exist_ok=True)
     port = free_port()
     ini = os.path.join(d, "atui.ini")
     with open(ini, "w") as f:
-        f.write(INI.format(host="127.0.0.1", port=port))
+        f.write(INI.format(host="127.0.0.1", port=port,
+                           permissions=PERMISSIONS_UNLOCKED if unlock else ""))
 
     # The config has to be spelled the way the image reads drives; wine wants a
     # Z: path, native wants a plain one.  Same for --root.
@@ -395,6 +507,10 @@ def main():
                          "came back (see ACTS)")
     ap.add_argument("--out", default="/tmp/opencode/tool_matrix")
     ap.add_argument("--wait", type=int, default=30)
+    ap.add_argument("--ask-every", action="store_true",
+                    help="leave [permissions] desktop_acts off, so an act that "
+                         "touches the desktop stops at its approval prompt; the "
+                         "default for --act is to unlock it and measure the act")
     a = ap.parse_args()
 
     if a.act and a.act not in ACTS:
@@ -415,6 +531,20 @@ def main():
     if not os.path.isdir(a.out):
         os.makedirs(a.out)
     rc = 0
+    # Whether this run lets the desktop acts through, and where that is written
+    # down.  Said once, out loud, before the table: a run that unlocked something
+    # is a different run, and the person reading the rows three days from now has
+    # to be able to tell which one this was.
+    unlock = bool(a.act) and bool(ACTS[a.act].get("unlocks")) and not a.ask_every
+    if a.act and ACTS[a.act].get("unlocks"):
+        print("act %s touches the desktop: %s"
+              % (a.act,
+                 "running unattended -- [permissions] mode = exact and "
+                 "desktop_acts = true written into each target's atui.ini in %s"
+                 % a.out
+                 if unlock else
+                 "asking, because --ask-every was given -- the act stops at its "
+                 "approval prompt and the operator at the machine is the evidence"))
     print("target  tools offered                                       verdict")
     for t in rows:
         if t["how"] == "box":
@@ -425,15 +555,17 @@ def main():
                 print("        on the box: --act %s answers whether the seam works "
                       "there, not just whether it registered" % a.act)
             continue
-        act = (a.act, ACTS[a.act]["args"]) if a.act else None
-        if act and ACTS[a.act].get("approval"):
-            print("%-7s %s" % (t["name"], ACTS[a.act]["note"]))
+        d = os.path.join(a.out, t["name"])
+        # An artifact path spelled the way the image reads a drive: the run
+        # directory is on the host, and Z: is how a wine image says the host.
+        art = d if t["how"] == "native" else "Z:" + d
+        act = (a.act, ACTS[a.act]["args"].replace("{dir}", art)) if a.act else None
+        # Only a prompt nobody was asked needs a long window: 30 seconds is not a
+        # fair amount of time for a person to read a question and press a key.
+        waiting = bool(act) and bool(ACTS[a.act].get("unlocks")) and a.ask_every
         c = Collector(os.path.join(a.out, t["name"] + ".json"), act=act)
-        # An act that waits for an answer at the keyboard gets a longer window
-        # than a probe run: 30 seconds is not a fair amount of time for a person
-        # to read a prompt and press a key.
-        wait = max(a.wait, 120) if (act and ACTS[a.act].get("approval")) else a.wait
-        names, detail = run_one(t, c, a.out, wait)
+        wait = max(a.wait, 120) if waiting else a.wait
+        names, detail = run_one(t, c, a.out, wait, unlock=unlock)
         exp = t["expected"]
         if names is None:
             state = "NO REQUEST%s" % ((" -- " + detail) if detail else "")
@@ -454,10 +586,18 @@ def main():
         if act:
             line, bad = judge_act(a.act, c.tool_result(),
                                   names is not None and a.act in names,
-                                  waiting=bool(ACTS[a.act].get("approval")))
+                                  waiting=waiting)
             print("        act %-10s -> %s" % (a.act, line))
             if bad:
                 rc = 1
+            # No artifact to check while a person is being waited for: the point of
+            # --ask-every is that the act did not run, and a missing file is that
+            # answer, not a second failure on top of it.
+            if a.act == "screenshot" and not bad and not waiting:
+                line, bad = check_shot(c.tool_result(), d)
+                print("        shot on disk -> %s" % line)
+                if bad:
+                    rc = 1
     print("\nRows for the boxes (this host has no OS/2):")
     for t in TARGETS:
         if t["how"] == "box" and t["name"] in wanted:
