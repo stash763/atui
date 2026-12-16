@@ -23,10 +23,9 @@ the point of this file is to make a capability table fail loudly when it drifts:
     linux   measured on this host
     win     measured under wine
     wincon  measured under wine
-    era     measured under wine: no request at all, which is the network being
-            compiled out by tools/bcc/bcc-run.sh (BCC_NET defaults off for
-            gui-app), not a missing backend -- that route already passes
-            -DATUI_HAVE_WIN_DESKTOP=1 and compiles screen_win.cpp/appman_win.cpp
+    era     measured under wine: all 11, and its --act windows lists the desktop.
+            It sends nothing if built with BCC_NET=0 -- the network is a build
+            option on this route, so the row says which build it measured
     os2, os2pm  NOT measured: no OS/2 emulator here.  Printed as rows saying
             what they should be and how to confirm them, never as a result.
 
@@ -87,9 +86,17 @@ TARGETS = [
               "approval prompt needs a hand): --act screenshot, at the machine"),
     dict(name="era",    how="wine",
          image="/tmp/bccobj/appo/atui.exe",
-         expected=None,      # no chat in this build; see the docstring
-         note="built with BCC_NET off, so it sends no request: no tool call is "
-              "reachable in it. Build with BCC_NET=1 to make it a chat client."),
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+                   "app_launch", "app_close", "app_click", "app_set_text",
+                   "app_send_msg", "app_wait"],
+         note="measured under wine, of the image tools/bcc/bcc-run.sh gui-app "
+              "links today (BCC_NET=1 is the default as of 2026-12-16): 11 tools, "
+              "and --act windows listed its own window ACTIVE plus a notepad.  "
+              "Before that flip this row read \"no request at all\" -- not a "
+              "missing backend, the network compiled out.  The path is gui-app's "
+              "object cache rather than build-ow, so the row is only as fresh as "
+              "the last gui-app run; if it answers 3 or nothing, rebuild before "
+              "believing it."),
     # Not runnable here.  These rows are printed, never asserted.
     dict(name="os2",    how="box",
          image="build-ow/os2/atui.exe",

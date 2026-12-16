@@ -321,10 +321,16 @@ case "${1:-}" in
     # compiled for the other.  $OUT/appo is the program's; $OUT/guio stays the
     # harness's.
     #
-    # Network off by default: the sweep compiles src/net with Borland, but no Borland
-    # image has ever linked it, and the questions the first window asks -- does the
-    # grid come up, do keys arrive, what did the front do about the status line and
-    # the prompt -- have no socket in them.
+    # Network on by default, which is not how this started.  The default was off
+    # because "no Borland image has ever linked src/net", and that reason expired:
+    # with BCC_NET=1 the image links (2629632 bytes, 213 import names from 4 dlls),
+    # it sends its first request, it offers all 11 tools, --act windows asked of it
+    # lists the desktop ("atui" ACTIVE with its Static/Edit/ScrollBar children, plus
+    # a notepad), and tools/pe_imports.py still says nothing in the table is newer
+    # than nt4 -- the 14 WSOCK32 names are Winsock 1.1, which is what Windows 98
+    # ships.  An image that cannot reach a model is a demo, so the default is the
+    # thing you would run.  BCC_NET=0 stays one word away for the front-only
+    # questions -- grid, keys, status line -- which is what it was written for.
     #
     # "Network off" is not "no src/net".  providers(), the settings singleton that the
     # settings file, the Providers dialog and the model list all read, lives in
@@ -342,7 +348,7 @@ case "${1:-}" in
     # shape, not as a Win98 claim, since that one is a target measurement.
     shift
     entry=${1:-tools/bcc/winentry.c}
-    [ -z "${BCC_NET:-}" ] && export BCC_NET=0
+    [ -z "${BCC_NET:-}" ] && export BCC_NET=1
     export BCC_GUI_OUT=${BCC_GUI_OUT:-$OUT/appo}
     export BCC_EXE_NAME=${BCC_EXE_NAME:-atui}
     export BCC_CRT=${BCC_CRT:-cw32mt.lib}
