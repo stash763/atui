@@ -62,7 +62,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGETS = [
     dict(name="linux",  how="native", pty=True,
          image=os.path.join(ROOT, "build", "atui"),
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows"]),
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows"],
+         note="measured against the X display this box really has (:0, Xorg 21.1.11; "
+              "MATE, from the classes in its own listing -- Marco, Caja, "
+              "mate-screensaver): 5 tools, and --act windows listed 14 top-level "
+              "windows whose output contained both the ACTIVE and the iconic marker "
+              "-- which is what makes this backend's windowStateKnown() an answer "
+              "rather than an assumption.  Its screenshot description carries the "
+              "other capture clause from the ones win, wincon and era carry: the "
+              "window's own pixels, whole under an overlap, where they say the "
+              "screen under the rectangle.  Both arms of that promise have now been "
+              "seen from outside a test suite; the os2pm arm is the third and last "
+              "and needs the box."),
     dict(name="win",    how="wine",
          image=os.path.join(ROOT, "build-ow", "win", "atui.exe"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
