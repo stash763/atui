@@ -2293,6 +2293,63 @@ int test_run_command_kill_claim_matches_the_kill()
     return 0;
 }
 
+// app_wait takes its milliseconds whichever way a model writes them.
+//
+// "ms" was declared a string, so the natural call -- {"ms":500}, a JSON number,
+// which is how a count of milliseconds reads -- came back as `"ms" is required`:
+// a sentence telling the model to supply the argument it had just supplied. It
+// would retry as a string and work, so what the bug costs is a wasted round trip
+// on every wait, and on the images that ship no self-test suite nobody would ever
+// see it. A quoted number still works, because both spellings are the same
+// number: the tool that punishes one of them is only punishing guesswork.
+//
+// The last two checks are the same defect where a person, not a model, is the
+// reader, which is the one place a swallowed argument becomes somebody's decision.
+int test_number_arguments_take_both_spellings()
+{
+    atui::tools::AppWaitTool w;
+
+    if( !containsSub( w.execute( "{\"ms\":\"40\"}" ), "waited 40 ms" ) )
+        return -1;
+
+    const std::string bare = w.execute( "{\"ms\":40}" );
+    if( !containsSub( bare, "waited 40 ms" ) )
+        return -2;
+
+    // The schema is what the model writes from, so "string" on a count of
+    // milliseconds is where the wrong spelling was invited.
+    if( containsSub( w.parametersSchema(), "\"ms\":{\"type\":\"string\"" ) )
+        return -3;
+
+    // Absent is still absent, and still says so.
+    const std::string missing = w.execute( "{}" );
+    if( !containsSub( missing, "ms" ) || containsSub( missing, "waited" ) )
+        return -4;
+
+    // And a value that is not a number is refused rather than turned into a
+    // wait of zero milliseconds, which would be a second lie on top of the first.
+    if( containsSub( w.execute( "{\"ms\":\"soon\"}" ), "waited" ) )
+        return -5;
+
+    // The same leniency where a person rather than a model is the reader.  An
+    // approval prompt that prints "post message  to " because the numbers arrived
+    // unquoted is a prompt telling nobody what they are agreeing to, and it is the
+    // one place in this file where a swallowed argument is somebody's decision.
+    atui::tools::AppSendMsgTool msg;
+    const std::string prompt =
+        msg.approvalSummary( "{\"handle\":273,\"message\":16}" );
+    if( !containsSub( prompt, "273" ) || !containsSub( prompt, "16" ) )
+        return -6;
+
+    // ...including the quoted form, which is what the schema still asks for on
+    // the arguments that have a hex spelling.
+    const std::string quotedPrompt =
+        msg.approvalSummary( "{\"handle\":\"0x111\",\"message\":\"0x10\"}" );
+    if( !containsSub( quotedPrompt, "0x111" ) )
+        return -7;
+    return 0;
+}
+
 // --- call previews (what the transcript keeps of a tool call) -----------------
 
 int test_tool_call_previews()
@@ -4023,6 +4080,8 @@ void init()
                    &test_run_command_signal_mask );
     register_test( "run_command: the kill claim matches the kill",
                    &test_run_command_kill_claim_matches_the_kill );
+    register_test( "tool: number arguments arrive both ways",
+                   &test_number_arguments_take_both_spellings );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );

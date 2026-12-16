@@ -126,6 +126,19 @@ bool jsonBoolArg( const std::string &obj, const std::string &key, bool &out )
     return truthy( val, out );
 }
 
+bool jsonArgText( const std::string &obj, const std::string &key,
+                  std::string &out )
+{
+    Kind kind; std::string val;
+    // Whatever kind of member it was -- a string already decoded, a literal
+    // token as written -- the caller is going to parse it as a number, and both
+    // roads lead to the same digits.  A nested object or array never reaches
+    // `val` at all (findMember skips it), so its absence is the false here.
+    if( !findMember( obj, key, kind, val ) || kind == kNone ) return false;
+    out = val;
+    return true;
+}
+
 bool looksJsonObject( const std::string &obj )
 {
     std::size_t i = 0;

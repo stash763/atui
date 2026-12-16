@@ -26,6 +26,17 @@ bool jsonStringArg( const std::string &obj, const std::string &key,
 // parseable.
 bool jsonBoolArg( const std::string &obj, const std::string &key, bool &out );
 
+// Reads a top-level member `key` and hands back its text whether it was written
+// as a string or as a bare JSON literal -- so "250" and 250 both arrive as the
+// text "250", which the caller then parses.  For arguments that mean a number:
+// the quoted and unquoted spellings are the same number, and a tool that answers
+// `"x" is required` to the one it did not declare is telling the model to supply
+// what the model just supplied (measured: app_wait with {"ms":40}, rc=-2 in the
+// self-test that now covers it).  Objects and arrays are not text and return
+// false, as is a missing key.
+bool jsonArgText( const std::string &obj, const std::string &key,
+                  std::string &out );
+
 // Returns true when `obj` parses as a JSON object (first non-space char '{'
 // and a matching '}'). Used to reject garbage arguments early.
 bool looksJsonObject( const std::string &obj );

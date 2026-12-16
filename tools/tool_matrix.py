@@ -244,6 +244,14 @@ def judge_act(name, result, offered, waiting=False):
         if result.strip().startswith(name + ":"):
             return ("answered with an error: %s" % first, True)
         return (first, False)
+    if name == "app_wait":
+        # The whole point of this act is which spelling of a number the image
+        # takes, so "waited" is the only answer that means anything here: the
+        # failure this was written against was a clean-looking `"ms" is required`
+        # in front of a call that had supplied ms.
+        if "waited" in result:
+            return (first, False)
+        return ("the number did not arrive as a number: %s" % first, True)
     return (first, False)
 
 
@@ -264,6 +272,20 @@ ACTS = {
     "windows": dict(args='{"children":true}',
                     proof="a listing, one window per line, handles included"),
     "get_time": dict(args="{}", proof="a clock reading"),
+    # A number sent as a JSON number, which is the spelling that used to be
+    # refused: `{"ms":40}` answered `"ms" is required` until the argument
+    # reader learned that 150 and "40" are one number -- and, until the same
+    # fix, its approval prompt read "wait  ms", because the prompt parsed the
+    # argument more strictly than the call did.
+    #
+    # The tool asks permission, so in a pipe this act stops at that question:
+    # the dialog is where the evidence is ("wait 40 ms" with a number in it),
+    # and a dialog is something a person reads at the machine.
+    "app_wait": dict(args='{"ms":40}',
+                     proof="the confirm dialog names the milliseconds it was sent",
+                     approval=True,
+                     note="answer the approval prompt at the machine: this act "
+                          "cannot run in a pipe, and its Yes button is the answer"),
     "screenshot": dict(args='{"path":"tool_matrix_shot"}',
                        proof="a BMP where the image writes it",
                        approval=True,

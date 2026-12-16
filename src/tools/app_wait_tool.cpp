@@ -31,9 +31,14 @@ const char *AppWaitTool::description() const
 
 const char *AppWaitTool::parametersSchema() const
 {
+    // An integer, because that is what it is: a count of milliseconds.  It was
+    // declared a string, which taught every model that reads the schema to write
+    // {"ms":"1500"} -- and the natural {"ms":1500} answered "ms is required".
+    // A quoted number is still taken (see jsonArgText); the declaration is about
+    // what to aim for, not about what gets refused.
     return "{\"type\":\"object\",\"properties\":{"
-           "\"ms\":{\"type\":\"string\",\"description\":"
-           "\"milliseconds to wait, decimal\"}"
+           "\"ms\":{\"type\":\"integer\",\"description\":"
+           "\"milliseconds to wait\"}"
            "},\"required\":[\"ms\"]}";
 }
 
@@ -43,7 +48,7 @@ std::string AppWaitTool::execute( const std::string &argumentsJson )
         return "app_wait: arguments must be a JSON object";
 
     std::string word;
-    if( !jsonStringArg( argumentsJson, "ms", word ) )
+    if( !jsonArgText( argumentsJson, "ms", word ) )
         return "app_wait: \"ms\" is required";
 
     unsigned long ms = 0;
@@ -66,7 +71,7 @@ std::string AppWaitTool::execute( const std::string &argumentsJson )
 std::string AppWaitTool::approvalSummary( const std::string &argumentsJson ) const
 {
     std::string word;
-    jsonStringArg( argumentsJson, "ms", word );
+    jsonArgText( argumentsJson, "ms", word );   // as execute reads it
     return std::string( "wait " ) + word + " ms";
 }
 

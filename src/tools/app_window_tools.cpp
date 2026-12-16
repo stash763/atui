@@ -49,10 +49,12 @@ namespace tools {
 
 namespace {
 
-// Every window act starts by naming the window.
+// Every window act starts by naming the window.  Handles print as hex text and
+// models quote it, but a bare decimal number is just as much a handle to them,
+// and "handle is required" is a false answer to a call that named one.
 bool handleArg( const std::string &argumentsJson, std::string &out )
 {
-    return jsonStringArg( argumentsJson, "handle", out );
+    return jsonArgText( argumentsJson, "handle", out );
 }
 
 } // anonymous namespace
@@ -100,7 +102,7 @@ std::string AppCloseTool::execute( const std::string &argumentsJson )
 std::string AppCloseTool::approvalSummary( const std::string &argumentsJson ) const
 {
     std::string handle;
-    jsonStringArg( argumentsJson, "handle", handle );
+    handleArg( argumentsJson, handle );   // same leniency as the call: see handleArg
     return std::string( "close window " ) + handle;
 }
 
@@ -154,7 +156,7 @@ std::string AppClickTool::execute( const std::string &argumentsJson )
 std::string AppClickTool::approvalSummary( const std::string &argumentsJson ) const
 {
     std::string handle;
-    jsonStringArg( argumentsJson, "handle", handle );
+    handleArg( argumentsJson, handle );   // same leniency as the call: see handleArg
     return std::string( "click control " ) + handle;
 }
 
@@ -212,7 +214,7 @@ std::string AppSetTextTool::execute( const std::string &argumentsJson )
 std::string AppSetTextTool::approvalSummary( const std::string &argumentsJson ) const
 {
     std::string handle;
-    jsonStringArg( argumentsJson, "handle", handle );
+    handleArg( argumentsJson, handle );   // same leniency as the call: see handleArg
     return std::string( "set text of " ) + handle;
 }
 
@@ -261,19 +263,22 @@ std::string AppSendMsgTool::execute( const std::string &argumentsJson )
     std::string handle, msgText;
     if( !handleArg( argumentsJson, handle ) )
         return "app_send_msg: \"handle\" is required";
-    if( !jsonStringArg( argumentsJson, "message", msgText ) )
-        return "app_send_msg: \"message\" is required (a number string)";
+    if( !jsonArgText( argumentsJson, "message", msgText ) )
+        return "app_send_msg: \"message\" is required (0x hex or decimal)";
 
     unsigned long msg = 0;
     if( !atui::platform::parseMessageWord( msgText, msg ) )
         return "app_send_msg: \"message\" is not a number";
 
+    // Both parameters take either spelling of a number, and they stay declared as
+    // strings because a hex form exists for them.  Refusing 0 for arriving without
+    // quotes is not a promise anybody wants to keep, and it is not this tool's.
     unsigned long mp1 = 0, mp2 = 0;
     std::string word;
-    if( jsonStringArg( argumentsJson, "wparam", word )
+    if( jsonArgText( argumentsJson, "wparam", word )
         && !atui::platform::parseMessageWord( word, mp1 ) )
         return "app_send_msg: \"wparam\" is not a number";
-    if( jsonStringArg( argumentsJson, "lparam", word )
+    if( jsonArgText( argumentsJson, "lparam", word )
         && !atui::platform::parseMessageWord( word, mp2 ) )
         return "app_send_msg: \"lparam\" is not a number";
 
@@ -286,9 +291,12 @@ std::string AppSendMsgTool::execute( const std::string &argumentsJson )
 
 std::string AppSendMsgTool::approvalSummary( const std::string &argumentsJson ) const
 {
+    // Read with the same leniency the call itself uses: a prompt that prints
+    // "post message  to " because the numbers arrived unquoted is a prompt
+    // telling a person nothing about what they are agreeing to.
     std::string handle, msgText;
-    jsonStringArg( argumentsJson, "handle", handle );
-    jsonStringArg( argumentsJson, "message", msgText );
+    jsonArgText( argumentsJson, "handle", handle );
+    jsonArgText( argumentsJson, "message", msgText );
     return std::string( "post message " ) + msgText + " to " + handle;
 }
 

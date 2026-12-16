@@ -74,7 +74,10 @@ std::string ScreenshotTool::execute( const std::string &argumentsJson )
 
     std::string target, window, path;
     jsonStringArg( argumentsJson, "target", target );
-    jsonStringArg( argumentsJson, "window", window );
+    // `window` is text or a handle, and a handle written as the number it is stays
+    // a handle: the alternative is answering "target=window needs window=..." to a
+    // call that named one.
+    jsonArgText( argumentsJson, "window", window );
     jsonStringArg( argumentsJson, "path", path );
     if( target.empty() )
         target = "screen";
@@ -157,7 +160,7 @@ std::string ScreenshotTool::approvalSummary(
 {
     std::string target, window, path;
     jsonStringArg( argumentsJson, "target", target );
-    jsonStringArg( argumentsJson, "window", window );
+    jsonArgText( argumentsJson, "window", window );   // as execute reads it
     jsonStringArg( argumentsJson, "path", path );
     if( target.empty() )
         target = "screen";
