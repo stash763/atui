@@ -61,8 +61,9 @@ const char *AppLaunchTool::description() const
            "background start from a session that does not own the display "
            "runs without ever showing a window, so treat that answer as a "
            "warning, not a style note. Program arguments are not passed "
-           "yet. Check the path exists first (read_file or dir_list); "
-           "the tool checks too, but its file-not-found is a last resort.";
+           "yet. Check the path exists first -- run_command can list the "
+           "directory; this tool checks too, but its file-not-found is a last "
+           "resort.";
 }
 
 const char *AppLaunchTool::parametersSchema() const

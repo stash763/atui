@@ -11,6 +11,11 @@
 #include "tools/json_args.h"
 #include "tools/edit_file_tool.h"
 #include "tools/run_command_tool.h"
+#include "tools/screenshot_tool.h"    // the tool singletons: the text check walks
+#include "tools/windows_tool.h"       // every tool this binary knows, gated ones
+#include "tools/app_launch_tool.h"    // included, because a gated tool's text is the
+#include "tools/app_window_tools.h"   // text another target sends to a model
+#include "tools/app_wait_tool.h"
 #include "tools/preview.h"    // kMaxPreview: the budget the previews are cut to
 #include "tools/permissions.h"
 #include "tools/judge.h"
@@ -1473,9 +1478,166 @@ int test_tool_text_names_its_own_platform()
 }
 
 
+// A description may name a tool the model can call.  What it may not do is name one
+// the model cannot.  An early draft of app_launch told the model to check a path
+// exists "with read_file or dir_list" before launching, and neither tool has ever
+// existed: on every target that advice is a door to a room that isn't there, and the
+// model spends a turn discovering so.
+//
+// The rule needs no allow-list, which is what makes it worth having.  A snake_case
+// word in a description is either a registered tool's name or one of this tool's own
+// parameters, because those are the only things spelled that way which belong in
+// model-visible text.  Measured across every description before writing it: the
+// population was `old_text`, `new_text`, `app_launch`, and the two that failed.
+//
+// It says nothing about single-word names, so it cannot catch a reference to a
+// tool that exists on some builds and not this one (`windows` on a macOS build).
+// That gap is real and written down rather than papered over with a vocabulary list
+// that would need keeping current by hand.
+int test_tool_text_names_only_tools_that_exist()
+{
+    atui::tools::registerDefaults();
+    const std::vector<atui::tools::Tool *> &all =
+        atui::tools::ToolRegistry::instance().all();
+    if( all.empty() )
+        return -1;
+
+    // Every tool this binary knows, whether or not this target registers it.  The
+    // gated ones carry text too -- and on Linux, where the platform layer answers
+    // "no hands", the tool whose text was wrong (app_launch) is exactly one of the
+    // gated ones, so scanning only the registered set finds nothing on the one
+    // machine that has a test suite.  The list is written by hand on purpose: add a
+    // tool without a line here and the agreement check below says so.
+    atui::tools::Tool *known[] = {
+        &atui::tools::g_timeTool, &atui::tools::g_editFileTool,
+        &atui::tools::g_runCommandTool, &atui::tools::g_screenshotTool,
+        &atui::tools::g_windowsTool, &atui::tools::g_appLaunchTool,
+        &atui::tools::g_appCloseTool, &atui::tools::g_appClickTool,
+        &atui::tools::g_appSetTextTool, &atui::tools::g_appSendMsgTool,
+        &atui::tools::g_appWaitTool };
+    const size_t kcount = sizeof known / sizeof known[0];
+
+    for( size_t i = 0; i < all.size(); ++i )
+    {
+        bool listed = false;
+        for( size_t k = 0; k < kcount; ++k )
+            if( all[i] == known[ k ] )
+                listed = true;
+        if( !listed )
+        {
+            note( std::string( "a tool is registered that this list does not know: " ) +
+                  ( all[i] != 0 ? all[i]->name() : "(null)" ) );
+            return -3;
+        }
+    }
+
+    for( size_t i = 0; i < kcount; ++i )
+    {
+        if( known[ i ] == 0 )
+            return -2;
+        const bool shownHere =
+            atui::tools::ToolRegistry::instance().find( known[ i ]->name() ) != 0;
+        const std::string raw( std::string( known[ i ]->description() ) + " " +
+                               ( known[ i ]->parametersSchema() != 0
+                                     ? known[ i ]->parametersSchema() : "" ) );
+        // Blank out path- and filename-shaped runs first.  Without this the rule
+        // reports `atui_shot`, which is the name screenshot saves under
+        // (`atui_shot_N.bmp`), as if it were a tool: a true fact about the text and
+        // a useless finding.  A run of word characters that holds a dot, a slash or
+        // a backslash is a name for a thing on a disk, not a callable, and this file
+        // is full of paths for the tools to write to.
+        std::string text = raw;
+        for( size_t a = 0; a < text.size(); )
+        {
+            if( !( ( text[a] >= 'a' && text[a] <= 'z' ) ||
+                   ( text[a] >= 'A' && text[a] <= 'Z' ) ||
+                   ( text[a] >= '0' && text[a] <= '9' ) ||
+                   text[a] == '_' || text[a] == '-' ||
+                   text[a] == '/' || text[a] == '\\' || text[a] == '.' ) )
+                { ++a; continue; }
+            const size_t b0 = a;
+            bool slash = false;
+            while( a < text.size() &&
+                   ( ( text[a] >= 'a' && text[a] <= 'z' ) ||
+                     ( text[a] >= 'A' && text[a] <= 'Z' ) ||
+                     ( text[a] >= '0' && text[a] <= '9' ) ||
+                     text[a] == '_' || text[a] == '-' ||
+                     text[a] == '/' || text[a] == '\\' || text[a] == '.' ) )
+            {
+                if( text[a] == '/' || text[a] == '\\' )
+                    slash = true;
+                ++a;
+            }
+            // Interior dot only.  `atui_shot_N.bmp` is a filename; `read_file.` at
+            // the end of a sentence is a tool name wearing a full stop, and blanking
+            // that would hide the exact bug this test was written for.
+            size_t t0 = b0, t1 = a;
+            while( t0 < t1 && text[ t0 ] == '.' )
+                ++t0;
+            while( t1 > t0 && text[ t1 - 1 ] == '.' )
+                --t1;
+            bool ext = false;
+            for( size_t k = t0; k < t1; ++k )
+                if( text[ k ] == '.' )
+                    ext = true;
+            if( slash || ext )
+                for( size_t k = b0; k < a; ++k )
+                    text[ k ] = ' ';
+        }
+
+        size_t p = 0;
+        while( p < text.size() )
+        {
+            if( !( text[p] >= 'a' && text[p] <= 'z' ) )
+                { ++p; continue; }
+            const size_t start = p;
+            while( p < text.size() &&
+                   ( ( text[p] >= 'a' && text[p] <= 'z' ) || text[p] == '_' ) )
+                ++p;
+            std::string w = text.substr( start, p - start );
+            while( !w.empty() && w[ w.size() - 1 ] == '_' )
+                w.erase( w.size() - 1 );               // "old_text." keeps its word
+            if( w.find( '_' ) == std::string::npos )
+                continue;                              // not shaped like a tool name
+            // Two tiers, because what counts as a broken reference depends on whose
+            // text this is and where it is shown.  In the text of a tool this build
+            // registers, a reference has to resolve to a tool this build registers:
+            // that text is going to a model now.  In the text of a tool this target
+            // gated off, the reference cannot be checked against this build's set
+            // (its own siblings are gated off too), so it is checked against the
+            // tools the product has at all -- which is what catches `read_file` on
+            // Linux, where app_launch is compiled but never offered.
+            bool ok = false;
+            if( shownHere )
+            {
+                if( atui::tools::ToolRegistry::instance().find( w ) != 0 )
+                    ok = true;
+            }
+            else
+            {
+                for( size_t k = 0; k < kcount; ++k )
+                    if( known[ k ] != 0 && w == known[ k ]->name() )
+                        ok = true;
+            }
+            if( ok )
+                continue;
+            if( std::string( known[ i ]->parametersSchema() != 0
+                                 ? known[ i ]->parametersSchema() : "" )
+                    .find( "\"" + w + "\"" ) != std::string::npos )
+                continue;                              // this tool's own parameter
+            note( std::string( "this tool sends the model to a tool this build does "
+                               "not have: " ) + known[ i ]->name() + " names " + w );
+            return -10 - (int) i;                      // which tool, by the number
+        }
+    }
+    return 0;
+}
+
+
 // The validator gets tested too. One that always answered yes would pass every request
 // ever built, including the one this was written for, and then the new test would be
 // decoration.
+
 int test_json_validator_is_strict()
 {
     const char *good[] = {
@@ -3784,6 +3946,8 @@ void init()
     register_test( "tool: every argument schema is JSON", &test_tool_schemas_are_json );
     register_test( "tool: the text names the platform it runs on",
                    &test_tool_text_names_its_own_platform );
+    register_test( "tool: the text only names tools this build has",
+                   &test_tool_text_names_only_tools_that_exist );
     register_test( "json: the validator is strict", &test_json_validator_is_strict );
     register_test( "json: string decoder", &test_json_string_decoder );
     register_test( "tool: json args strings", &test_json_args_strings );
