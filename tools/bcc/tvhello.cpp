@@ -1429,6 +1429,8 @@ static void saySessions( const char *when )
 
 static int  gSubmits  = 0;
 static int  gPages    = 0;
+static int  gExtents  = 0;      // how often the bar asked the app for its range
+static int  gJumps    = 0;
 static int  gThinking = 0;
 static char gLastSubmit[ 256 ] = "(none yet)";
 
@@ -1537,6 +1539,28 @@ void pmTranscriptPage( int direction )
     ++gPages;
     say( "page: %+d (%s), #%d\n", direction,
          direction < 0 ? "up" : "down", gPages );
+}
+
+/* The other two questions the windowed driver's scrollbar asks (hardwwin.cpp's
+   extern block names all three).  A harness has no transcript, so the honest
+   extent is the one app.cpp returns before a transcript exists: no lines, one
+   line of page, nothing scrolled -- the bar reads "fits" and stays out of the
+   way.  Without these two the windowed image links against the real app but not
+   against this harness, which is the difference between the era route building
+   a window and not building one. */
+void pmTranscriptExtent( int *total, int *view, int *pos )
+{
+    ++gExtents;
+    *total = 0;
+    *view  = 1;
+    *pos   = 0;
+}
+
+void pmTranscriptJump( int line )
+{
+    ++gJumps;
+    say( "jump: to line %d (the bar asked for its extent %d times before this)\n",
+            line, gExtents );
 }
 
 void pmToggleThinking( void )
