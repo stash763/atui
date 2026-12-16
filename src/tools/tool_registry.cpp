@@ -5,6 +5,7 @@
 #include "tools/run_command_tool.h"
 #include "tools/screenshot_tool.h"
 #include "tools/windows_tool.h"
+#include "tools/window_wait_tool.h"
 #include "tools/app_launch_tool.h"
 #include "tools/app_window_tools.h"
 #include "tools/app_wait_tool.h"
@@ -131,7 +132,15 @@ void registerDefaults()
     if( atui::platform::captureAvailable() )
         r.add( &g_screenshotTool );
     if( atui::platform::windowsAvailable() )
+    {
         r.add( &g_windowsTool );
+        // Waiting belongs with the listing rather than with the hands, because it
+        // is the listing again, later: it changes nothing and needs nothing but a
+        // window list. A model that launches something and looks immediately sees
+        // an empty desktop, and the fix for that is a wait that ends when the
+        // window does, not a sleep that guesses.
+        r.add( &g_windowWaitTool );
+    }
     // The hands, gated the same way as the eyes and by harder
     // measurements: what is registered here is only what the pmdrive
     // probe did against live targets and survived. The list is short

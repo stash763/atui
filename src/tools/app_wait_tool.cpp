@@ -26,7 +26,10 @@ const char *AppWaitTool::description() const
            "the next tool call. Use it after app_launch and before "
            "looking: windows take a second or two to appear, and "
            "waiting is cheaper than re-listing an empty desktop three "
-           "times and concluding the program crashed.";
+           "times and concluding the program crashed. When the wait is "
+           "for a window, wait for the window instead: that tool ends "
+           "when it appears, or says it did not, and this one only "
+           "ends.";
 }
 
 const char *AppWaitTool::parametersSchema() const

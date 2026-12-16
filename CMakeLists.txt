@@ -118,6 +118,7 @@ set(ATUI_SOURCES
     "${ATUI_SRC_DIR}/platform/appman_none.cpp"
     "${ATUI_SRC_DIR}/tools/screenshot_tool.cpp"
     "${ATUI_SRC_DIR}/tools/windows_tool.cpp"
+    "${ATUI_SRC_DIR}/tools/window_wait_tool.cpp"
     "${ATUI_SRC_DIR}/tools/app_launch_tool.cpp"
     "${ATUI_SRC_DIR}/tools/app_window_tools.cpp"
     "${ATUI_SRC_DIR}/tools/app_wait_tool.cpp"

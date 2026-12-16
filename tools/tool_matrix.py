@@ -75,10 +75,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGETS = [
     dict(name="linux",  how="native", pty=True,
          image=os.path.join(ROOT, "build", "atui"),
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows"],
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+                   "window_wait"],
          note="measured against the X display this box really has (:0, Xorg 21.1.11; "
               "MATE, from the classes in its own listing -- Marco, Caja, "
-              "mate-screensaver): 5 tools, and --act windows listed 14 top-level "
+              "mate-screensaver): 6 tools, and --act windows listed 14 top-level "
               "windows whose output contained both the ACTIVE and the iconic marker "
               "-- which is what makes this backend's windowStateKnown() an answer "
               "rather than an assumption.  Its screenshot description carries the "
@@ -91,10 +92,10 @@ TARGETS = [
                "whose own header agreed with the size it reported."),
     dict(name="win",    how="wine",
          image=os.path.join(ROOT, "build-ow", "win", "atui.exe"),
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
                    "app_launch", "app_close", "app_click", "app_set_text",
                    "app_send_msg", "app_wait"],
-         note="measured under wine: 11 tools.  --act screenshot ran "
+         note="measured under wine: 12 tools.  --act screenshot ran "
               "unattended on 2026-12-16 with the desktop switch unlocked "
               "and wrote a 1536x1024 BMP, the size its answer claimed, by "
               "the recipe wincon and era share -- BitBlt from the screen DC "
@@ -103,12 +104,12 @@ TARGETS = [
               "arrives."),
     dict(name="wincon", how="wine", pty=True,
          image=os.path.join(ROOT, "build-ow", "wincon", "atui.exe"),
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
                    "app_launch", "app_close", "app_click", "app_set_text",
                    "app_send_msg", "app_wait"],
          note="measured twice, and that is the point of the row.  This image "
               "offered 3 tools; tools/ow/build.sh now compiles it with "
-              "-DATUI_HAVE_WIN_DESKTOP=1, and the same probe reports the 11 above. "
+              "-DATUI_HAVE_WIN_DESKTOP=1, and the same probe reports the 12 above. "
               "The reason it used to carry 3 -- screen_none.cpp answering for "
               "\"a session with no desktop\" -- described a case, not this image: a "
               "console session normally has a desktop, and screen_win.cpp asks the "
@@ -121,11 +122,11 @@ TARGETS = [
               "1536x1024 BMP, the size it claimed"),
     dict(name="era",    how="wine",
          image="/tmp/bccobj/appo/atui.exe",
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
                    "app_launch", "app_close", "app_click", "app_set_text",
                    "app_send_msg", "app_wait"],
          note="measured under wine, of the image tools/bcc/bcc-run.sh gui-app "
-              "links today (BCC_NET=1 is the default as of 2026-12-16): 11 tools, "
+              "links today (BCC_NET=1 is the default as of 2026-12-16): 12 tools, "
               "and --act windows listed its own window ACTIVE plus a notepad.  "
               "--act screenshot ran unattended on 2026-12-16 and wrote a "
               "1536x1024 BMP, so the capture reaches the screen from a "
@@ -142,7 +143,7 @@ TARGETS = [
               "appman_none.cpp answer no and the registry offers three tools"),
     dict(name="os2pm",  how="box",
          image="build-ow/os2pm/atui.exe",
-         expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
+         expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
                    "app_launch", "app_close", "app_click", "app_set_text",
                    "app_send_msg", "app_wait"],
          note="derived, not measured: the PM backends answer yes to every "
@@ -320,6 +321,21 @@ def judge_act(name, result, offered, waiting=False):
             return ("the tool is offered and the platform says no -- a promise "
                     "this target cannot keep: %s" % first, True)
         return ("unexpected answer: %s" % first, True)
+    if name == "window_wait":
+        # The act asks for a window that does not exist, so "no window matches ...
+        # after N ms" is the expected answer, and it is the whole promise at once:
+        # the poll ran, the deadline was honoured, and the answer says how much of
+        # the desktop it looked through.  A match is accepted too, because what is
+        # being measured is that the tool answered about windows in one of its own
+        # two shapes rather than the specific one a nameless desktop allows.
+        r = result.strip()
+        if r.startswith( "window_wait:" ) and ( "no window matches" in r
+                                                or "is open" in r ):
+            return (first, False)
+        if "not available on this platform" in result:
+            return ("the tool is offered and the platform says no -- a promise "
+                    "this target cannot keep: %s" % first, True)
+        return ("unexpected answer: %s" % first, True)
     return (first, False)
 
 
@@ -365,6 +381,22 @@ ACTS = {
     "screenshot": dict(args='{"path":"{dir}/tool_matrix_shot.bmp"}',
                        proof="saved <path> (WxH BMP), and a BMP of that size",
                        unlocks=True),
+    # Waiting is the verb a GUI test needs most and the one that can be measured
+    # with no witness at all: ask for a window nobody has ever named, with a short
+    # deadline, and the answer is the whole promise -- that the poll ran, that the
+    # deadline was honoured, and that the answer says how much of the desktop it
+    # looked through.  A positive match needs somebody else's window open; this
+    # needs a desktop and a clock.
+    #
+    # Measured with this act on 2026-12-16 on all four rows this host runs: linux
+    # answered in 423 ms with 15 windows in the listing, win 405 ms / 1, wincon
+    # 402 ms / 0, era 411 ms / 1.  A positive match was measured once by hand,
+    # waiting on a class the desktop really had: "'mate' is open: 0x1a00002 (after
+    # 5 ms)" -- first poll, handle back, no witness needed beyond the desktop.
+    "window_wait": dict(
+        args='{"window":"atui-no-such-window","timeout_ms":400}',
+        proof="no window matches 'atui-no-such-window' after ~400 ms; "
+              "the listing held N window(s)"),
 }
 
 

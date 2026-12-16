@@ -17,6 +17,7 @@
 #include "tools/app_launch_tool.h"    // included, because a gated tool's text is the
 #include "tools/app_window_tools.h"   // text another target sends to a model
 #include "tools/app_wait_tool.h"
+#include "tools/window_wait_tool.h"    // the pure half: four answers and a clamp
 #include "tools/preview.h"    // kMaxPreview: the budget the previews are cut to
 #include "tools/permissions.h"
 #include "tools/judge.h"
@@ -1526,7 +1527,7 @@ int test_tool_text_names_only_tools_that_exist()
         &atui::tools::g_windowsTool, &atui::tools::g_appLaunchTool,
         &atui::tools::g_appCloseTool, &atui::tools::g_appClickTool,
         &atui::tools::g_appSetTextTool, &atui::tools::g_appSendMsgTool,
-        &atui::tools::g_appWaitTool };
+        &atui::tools::g_appWaitTool, &atui::tools::g_windowWaitTool };
     const size_t kcount = sizeof known / sizeof known[0];
 
     for( size_t i = 0; i < all.size(); ++i )
@@ -2501,6 +2502,94 @@ int test_desktop_acts_ask_by_name()
         if( s.kind != cases[ i ].kind ) return -4;
         if( s.value != cases[ i ].value ) return -5;
     }
+    return 0;
+}
+
+// window_wait's four answers, the numbers it accepts, and what it costs to ask.
+//
+// The loop needs a desktop; these need two booleans, and they are the part that
+// can be wrong in a way nobody watching a screen would ever notice. A wait for an
+// absence that reports success before it has looked, or a timeout that leaves out
+// how much of the desktop it looked through, both read perfectly at the keyboard
+// and both send a model to the wrong conclusion about a window.
+int test_window_wait_answers()
+{
+    using namespace atui::tools;
+
+    // A match is the answer the moment it exists, deadline or no deadline: the
+    // window turned up, which is what was asked, and reporting a timeout over the
+    // top of it would be a lie about a thing the poll just saw.
+    if( windowWaitStep( 1, true, true )  != kWindowWaitAppeared ) return -1;
+    if( windowWaitStep( 4, true, false ) != kWindowWaitAppeared ) return -2;
+    if( windowWaitStep( 0, true, true )  != kWindowWaitRetry )    return -3;
+    if( windowWaitStep( 0, true, false ) != kWindowWaitTimeout )  return -4;
+    // An absence is the answer as soon as it holds, including on the first look:
+    // the window is not there, and waiting will not make the not-there better
+    // evidence of it.
+    if( windowWaitStep( 0, false, true )  != kWindowWaitVanished ) return -5;
+    if( windowWaitStep( 0, false, false ) != kWindowWaitVanished ) return -6;
+    if( windowWaitStep( 2, false, true )  != kWindowWaitRetry )   return -7;
+    if( windowWaitStep( 3, false, false ) != kWindowWaitTimeout ) return -8;
+
+    // The texts, because the answer is the whole of what the model gets.
+    const std::string found = windowWaitResult( kWindowWaitAppeared, "notepad",
+                                                true, "0x1a00003", 1, 14, 830,
+                                                false );
+    if( !containsSub( found, "0x1a00003" ) ) return -9;
+    if( !containsSub( found, "830 ms" ) )    return -10;
+    if( containsSub( found, "windows match" ) ) return -11;   // one match, no count
+
+    // Several matches: which one, and that there were others to choose from.
+    if( !containsSub( windowWaitResult( kWindowWaitAppeared, "notepad", true,
+                                        "0x1a00003", 3, 14, 830, false ),
+                      "3 windows match" ) ) return -12;
+
+    // An absence says what an absence cannot mean.
+    const std::string gone = windowWaitResult( kWindowWaitVanished, "notepad",
+                                               false, "", 0, 14, 0, false );
+    if( !containsSub( gone, "gone, or it was never open" ) ) return -13;
+    if( containsSub( gone, "is open" ) ) return -14;
+    if( !containsSub( gone, "the listing held 14 window(s)" ) ) return -15;
+
+    // A timeout on an appearance carries the cap note when the listing was short,
+    // and does not invent it when it was not: that note is the difference between
+    // "it never came" and "I could not see that far".
+    const std::string late = windowWaitResult( kWindowWaitTimeout, "notepad", true,
+                                               "", 0, 64, 15000, true );
+    if( !containsSub( late, "no window matches" ) ) return -16;
+    if( !containsSub( late, "15000 ms" ) )          return -17;
+    if( !containsSub( late, atui::platform::listingShortfallNote( true ) ) )
+        return -18;
+    if( containsSub( windowWaitResult( kWindowWaitTimeout, "notepad", true, "",
+                                       0, 12, 15000, false ),
+                     atui::platform::listingShortfallNote( true ) ) )
+        return -19;
+
+    // A timeout on a disappearance says it did not close, which is the finding.
+    const std::string still = windowWaitResult( kWindowWaitTimeout, "notepad",
+                                                false, "0x1a00003", 2, 14, 15000,
+                                                false );
+    if( !containsSub( still, "still matches" ) )    return -20;
+    if( !containsSub( still, "did not close" ) )    return -21;
+
+    // A poll that has to look again has nothing to report, and the tool's loop is
+    // the only thing that ever sees this one.
+    if( !windowWaitResult( kWindowWaitRetry, "notepad", true, "", 0, 14, 400,
+                           false ).empty() ) return -22;
+
+    // The wait it will accept: a default for nobody saying, the number for anybody
+    // who does, and one ceiling a model cannot talk past.
+    if( windowWaitTimeoutMs( 0 )        != 5000 ) return -23;
+    if( windowWaitTimeoutMs( -1 )       != 5000 ) return -24;
+    if( windowWaitTimeoutMs( 100 )      != 100 )  return -25;
+    if( windowWaitTimeoutMs( 15000 )    != 15000 ) return -26;
+    if( windowWaitTimeoutMs( 1000000 )  != 15000 ) return -27;
+
+    // And asking for it costs nothing: it reads the listing that `windows` reads,
+    // changes nothing, and ends on a deadline it stated. A wait like that has no
+    // question in it for a person.
+    WindowWaitTool wait;
+    if( wait.requiresApproval() ) return -28;
     return 0;
 }
 
@@ -4373,6 +4462,8 @@ void init()
                    &test_window_promises_match_the_seam );
     register_test( "desktop acts: which tools ask, and as what",
                    &test_desktop_acts_ask_by_name );
+    register_test( "window_wait: its four answers and its clamp",
+                   &test_window_wait_answers );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );

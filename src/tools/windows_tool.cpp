@@ -32,7 +32,9 @@ const char *WindowsTool::description() const
           "confirm an application opened. Pass children=true to also list each "
           "window's child windows, one level deep. A listing is capped, and says "
           "so when it hits the cap. Handles round-trip into the screenshot "
-          "tool's window argument.";
+          "tool's window argument. Nothing here waits: when the windows you are "
+          "after may not be open yet, or should be gone, the wait that ends when "
+          "that is true is a call of its own.";
     return text.c_str();
 }
 
