@@ -43,6 +43,14 @@ std::string &passEnvNames();
 // description says so to the model as well.
 bool commandTimeoutIsEnforced();
 
+// What a stopped command's children came to, as the words the model reads: the
+// clause that says everything it started died, or the clause that says what it
+// started may still be running. Which one is true differs by machine -- no job
+// object on NT 4.0, Windows 98 or any BC5 build, and a job that will not nest on
+// some that have one -- so this is a function of a boolean rather than a sentence,
+// which is what lets the one target with a test suite assert both cases.
+const char *killClause( bool treeKilled );
+
 // Has a command used this terminal since the last time someone asked? Takes the
 // flag, so it is the UI's own way of noticing once.
 //

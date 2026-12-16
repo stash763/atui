@@ -122,12 +122,21 @@ struct ChildResult
     bool timedOut;
     bool stopRequested;   // atui was asked to leave while this was running
     bool signalled;
+    // Whether the kill reached what the command started, or only the command.
+    // True where the platform owns the tree -- a process group on POSIX, a job
+    // object on Windows -- and false where it does not: a box with no job API
+    // (NT 4.0, Windows 98, every BC5 build), or one where atui is itself in a job
+    // that forbids nesting.  A fact about the run rather than the build, because
+    // assignment can fail on a machine that has the API.  It decides one sentence
+    // the model reads: see killClause().
+    bool treeKilled;
     int signal;
     int code;
 
     ChildResult()
         : truncated( false ), started( true ), timedOut( false ),
-          stopRequested( false ), signalled( false ), signal( 0 ), code( -1 ) {}
+          stopRequested( false ), signalled( false ), treeKilled( false ),
+          signal( 0 ), code( -1 ) {}
 };
 
 void appendCapped( ChildResult &r, const char *data, std::size_t n )
@@ -271,6 +280,7 @@ ChildResult runCaptured( const std::string &shellCmd,
         // stops a command that left the group on its own from holding atui open while
         // it is trying to leave.
         ::kill( -pid, SIGKILL );
+        r.treeKilled = true;   // the group is the tree, and it is gone
 
         // One last look at what the command printed before it was stopped, since
         // that is usually the answer to why. Non-blocking: a process that moved out
@@ -540,7 +550,11 @@ ChildResult runCaptured( const std::string &shellCmd,
     if( r.timedOut || r.stopRequested )
     {
 #if defined( __BORLANDC__ )
-        ::TerminateProcess( pi.hProcess, 1 );      // no job object: see above
+        // No job object to terminate, so this is the answer the description cannot
+        // give by itself: treeKilled stays false and the model is told that what the
+        // command started is out there.  Leaving the line silent is what let the old
+        // sentence claim the tree had died on exactly the box it could not.
+        ::TerminateProcess( pi.hProcess, 1 );
 #else
         // TerminateJobObject belongs to the same Windows 2000 family as the calls
         // that made the job, so it is asked for the same way (core/winlate.h).
@@ -551,8 +565,16 @@ ChildResult runCaptured( const std::string &shellCmd,
         TerminateJobObjectFn termJob =
             (TerminateJobObjectFn) atui::core::late::cached( termSlot,
                                                              "TerminateJobObject" );
-        if( inJob && termJob != 0 ) termJob( job, 1 );
-        else                        ::TerminateProcess( pi.hProcess, 1 );
+        if( inJob && termJob != 0 )
+        {
+            termJob( job, 1 );
+            r.treeKilled = true;
+        }
+        else
+        {
+            ::TerminateProcess( pi.hProcess, 1 );
+            r.treeKilled = false;   // the shell died; its tree did not necessarily
+        }
 #endif
 
         // What it printed before it was stopped is usually the answer to why.
@@ -686,8 +708,15 @@ const char *RunCommandTool::description() const
            "permissions. It gets no standard input (reading it gives end-of-file) "
            "and none of the credential-shaped environment variables. "
 #if ATUI_SPAWN_HAS_DEADLINE
-           "If it is still running when the time limit expires it is killed "
-           "along with everything it started. "
+           // "and everything it started" is not this build's to promise. The kill
+           // reaches the tree where a process group (POSIX) or a job object
+           // (Windows 2000 and later) owns it, and on a Windows without the job API
+           // -- NT 4.0, 98, every BC5 build -- it reaches the shell and a `start /b`
+           // grandchild carries on. Which one it was is in the answer of the run, so
+           // that is where the model is sent rather than to a sentence that is true
+           // on some of the machines this binary is for.
+           "If it is still running when the time limit expires atui kills it, and "
+           "the answer says whether what the command started went with it. "
 #else
            // The claim above is a capability, and on these platforms it is not
            // one: the shell gives nothing back to stop, so a command that hangs
@@ -720,6 +749,32 @@ const char *RunCommandTool::parametersSchema() const
            "command to execute (POSIX sh syntax)\""
 #endif
            "}},\"required\":[\"command\"]}";
+}
+
+// What a stopped command's children came to, in the sentence the model reads.
+//
+// Two truths and one false statement are in reach here.  True on POSIX, where the
+// kill goes to the process group; true on a Windows that has the job object and
+// managed to join the command to it.  False on a box without the job API -- NT
+// 4.0, Windows 98, every BC5 build -- and on one where atui is itself inside a job
+// that forbids nesting: there the kill reaches the shell and a `start /b`
+// grandchild keeps running, which is a fact about somebody's machine that a
+// sentence saying "everything it started" would get wrong.
+//
+// What "the tree" means has one boundary worth writing down: on POSIX it is the
+// process group the command was born into, so a command that calls setsid() has
+// left it by choice and nothing can promise that one died.  Every other escape a
+// shell child has is inside the group, which is what makes the clause true where it
+// says it is.
+//
+// A function rather than two inline sentences for one reason: the targets where
+// the answer is false ship without a self-test suite, so this is the shape that
+// lets the target that has one assert both answers.
+const char *killClause( bool treeKilled )
+{
+    return treeKilled
+        ? ", along with everything it started"
+        : "; what it started is beyond this kill and may still be running";
 }
 
 bool takeTerminalTouched()
@@ -776,13 +831,16 @@ std::string RunCommandTool::execute( const std::string &argumentsJson )
     core::Fmt r;
     if( result.stopRequested )
     {
-        r << "stopped before finishing: atui was asked to exit, and everything the "
-             "command started was killed with it";
+        // The clause is the platform's answer, not this sentence's hope: on a box
+        // with no job object the tree is still out there and the model is the one
+        // who has to know.
+        r << "stopped before finishing: atui was asked to exit, and the command was"
+             " killed" << killClause( result.treeKilled );
     }
     else if( result.timedOut )
     {
-        r << "timed out after " << timeoutSeconds
-          << "s and was killed, along with everything it started";
+        r << "timed out after " << timeoutSeconds << "s and was killed"
+          << killClause( result.treeKilled );
     }
     else if( result.signalled )
     {

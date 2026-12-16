@@ -2251,6 +2251,48 @@ int test_run_command_signal_mask()
     return 0;
 }
 
+// The kill claim, both ways round.  "Killed, along with everything it started" is
+// true where a process group (POSIX) or a job object (Windows 2000 and later) owns
+// the tree, and false where neither does: NT 4.0, Windows 98, every BC5 build, and
+// any box where atui itself sits in a job that refuses to nest.  There the kill
+// reaches the shell and a `start /b` grandchild carries on -- and those targets ship
+// without a self-test suite, which is why the sentence is a function of the
+// platform's answer: it is the shape that lets the one target with tests assert both
+// answers.
+//
+// It checks the pairing, not the prose.  The promise is that a sentence about a dead
+// tree only appears with a dead tree, and that a kill which cannot reach the tree
+// says so in words a model can act on.  Which words exactly is free -- and a
+// rewording that keeps the same promise in different words still trips the second
+// check, because what is being checked is the claim.
+int test_run_command_kill_claim_matches_the_kill()
+{
+    const std::string withTree    = atui::tools::killClause( true );
+    const std::string withoutTree = atui::tools::killClause( false );
+
+    // Where the tree died, the answer may say so: this is the phrase the
+    // description used to make unconditionally, on builds that could not keep it.
+    if( withTree.find( "everything it started" ) == std::string::npos )
+        return -1;
+
+    // Where it did not, that same phrase is a false statement about somebody's
+    // machine: a process the model believes is gone is worse than one it knows to
+    // be hunting for.
+    if( withoutTree.find( "everything it started" ) != std::string::npos )
+        return -2;
+
+    // And the honest version has to be actionable: what the model needs is "this
+    // may still be running", not merely that atui failed to stop something.
+    if( withoutTree.find( "may still be running" ) == std::string::npos )
+        return -3;
+
+    // If a refactor hands back one clause for both, the two checks above stop
+    // meaning anything, so say so here instead of leaving them to drift.
+    if( withTree == withoutTree )
+        return -4;
+    return 0;
+}
+
 // --- call previews (what the transcript keeps of a tool call) -----------------
 
 int test_tool_call_previews()
@@ -3979,6 +4021,8 @@ void init()
                    &test_run_command_environment );
     register_test( "run_command: signals belong to the command",
                    &test_run_command_signal_mask );
+    register_test( "run_command: the kill claim matches the kill",
+                   &test_run_command_kill_claim_matches_the_kill );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );
