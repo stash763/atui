@@ -197,6 +197,74 @@ bool appPostMessage( const std::string &handle,
                    "send_msg", error );
 }
 
+// How long a text read waits for a window to answer, in milliseconds.
+// Chosen rather than measured, and deliberately short: this is a read,
+// and a read that can hold a chat turn for ten seconds is a worse
+// instrument than one that says "it is not answering".  Half a second is
+// longer than any window procedure takes to copy a string.
+const unsigned long kQueryTextTimeoutMs = 500;
+
+bool appQueryWindowText( const std::string &handle,
+                         std::string &text,
+                         bool &truncated,
+                         std::string &error )
+{
+    truncated = false;
+    unsigned long raw = 0;
+    if ( !parseWindowHandle( handle, raw ) )
+    {
+        error = "not a window handle (list windows first)";
+        return false;
+    }
+    const HWND hwnd = (HWND)( size_t )raw;
+    if ( !IsWindow( hwnd ) )
+    {
+        error = "no such window (it may have closed since it was listed)";
+        return false;
+    }
+
+    // The one place in this file that sends rather than posts, because a
+    // read needs a reply and a post gets none.  SendMessage would wait for
+    // a thread that may never come back to its loop, so the documented
+    // bounded form is used: SMTO_ABORTIFHUNG gives up on a window that is
+    // not pumping, and SMTO_BLOCK stops this thread from taking an
+    // incoming sent message during the wait -- without it, a wedged target
+    // could reach into atui's own window procedures through the wait.
+    //
+    // No result pointer: the length is read out of the buffer, which keeps
+    // the call off the DWORD_PTR spelling that the older SDK headers this
+    // tree compiles against do not have.
+    char buf[ kMaxWindowText ];
+    buf[ 0 ] = '\0';
+    if ( !SendMessageTimeoutA( hwnd, WM_GETTEXT,
+                               (WPARAM)( kMaxWindowText - 1 ), (LPARAM)buf,
+                               SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                               (UINT)kQueryTextTimeoutMs, NULL ) )
+    {
+        char why[ 96 ];
+        std::snprintf( why, sizeof why,
+                       "the window did not answer within %lu ms (err %lu)",
+                       kQueryTextTimeoutMs, (unsigned long)GetLastError() );
+        error = why;
+        return false;
+    }
+    // A window procedure is not required to terminate the string when it
+    // fills the buffer; this is what makes strlen below safe.
+    buf[ kMaxWindowText - 1 ] = '\0';
+
+    text = buf;
+    // Filling the buffer is as much as can be known without asking a second
+    // question (WM_GETTEXTLENGTH is another send), so the flag says "cut",
+    // which is true either way.
+    truncated = ( text.size() + 1 >= (size_t)kMaxWindowText );
+    return true;
+}
+
+bool appQueryTextBounded()
+{
+    return true;
+}
+
 void appSleepMs( int ms )
 {
     if ( ms < 0 )

@@ -14,6 +14,7 @@
 #include "tools/screenshot_tool.h"    // the tool singletons: the text check walks
 #include "tools/windows_tool.h"       // every tool this binary knows, gated ones
 #include "platform/screen.h"          // what the seam says it can see of the desktop
+#include "platform/appman.h"          // and what it says it can do to it
 #include "tools/app_launch_tool.h"    // included, because a gated tool's text is the
 #include "tools/app_window_tools.h"   // text another target sends to a model
 #include "tools/app_wait_tool.h"
@@ -1527,7 +1528,8 @@ int test_tool_text_names_only_tools_that_exist()
         &atui::tools::g_windowsTool, &atui::tools::g_appLaunchTool,
         &atui::tools::g_appCloseTool, &atui::tools::g_appClickTool,
         &atui::tools::g_appSetTextTool, &atui::tools::g_appSendMsgTool,
-        &atui::tools::g_appWaitTool, &atui::tools::g_windowWaitTool };
+        &atui::tools::g_appWaitTool, &atui::tools::g_appGetTextTool,
+        &atui::tools::g_windowWaitTool };
     const size_t kcount = sizeof known / sizeof known[0];
 
     for( size_t i = 0; i < all.size(); ++i )
@@ -2459,6 +2461,7 @@ int test_desktop_acts_ask_by_name()
     atui::tools::AppWaitTool    wait;
     atui::tools::AppCloseTool   closeTool;
     atui::tools::AppClickTool   clickTool;
+    atui::tools::AppGetTextTool getTextTool;
     atui::tools::AppSetTextTool textTool;
     atui::tools::AppSendMsgTool msgTool;
     atui::tools::AppLaunchTool  launchTool;
@@ -2473,6 +2476,14 @@ int test_desktop_acts_ask_by_name()
 
     // A listing is a read of the desktop, not a change to it.
     if( listed.requiresApproval() ) return -2;
+
+    // Reading what a window says is the same kind of thing as listing it, even
+    // though the mechanism is a message into the target: the target reports and
+    // nothing changes. This is the line that decides whether a GUI test can read
+    // an assertion in the default configuration, so it is asserted here rather
+    // than left to the base class by accident -- and it sits right beside the
+    // case below where the same window is written to, which does ask.
+    if( getTextTool.requiresApproval() ) return -9;
 
     const Case cases[] = {
         { &closeTool, "{\"handle\":\"0x00A03F1\"}",
@@ -2590,6 +2601,60 @@ int test_window_wait_answers()
     // question in it for a person.
     WindowWaitTool wait;
     if( wait.requiresApproval() ) return -28;
+    return 0;
+}
+
+// What app_get_text promises, and whether the promise is the one the backend it
+// was built on can keep. The read itself needs a desktop and another program to
+// read; what needs no desktop is the shape of the claim -- that the text is cut at
+// the number the seam carries, that the wait is described by the backend's answer
+// rather than by a sentence written twice, and that bad arguments are refused
+// before anything is sent at a window.
+int test_window_text_claim()
+{
+    using namespace atui::tools;
+
+    // Both arms exist and say their own piece. The unbounded one is the arm that
+    // keeps a PM image from describing its read as safe: WinQueryWindowText has no
+    // way to give up, and a model that is not told will read a hung window as a
+    // hung tool.
+    const std::string capped   = atui::platform::appQueryTextClause( true );
+    const std::string unlimited = atui::platform::appQueryTextClause( false );
+    if( capped.find( "capped" ) == std::string::npos ) return -1;
+    if( unlimited.find( "no timeout" ) == std::string::npos ) return -2;
+    if( capped == unlimited ) return -3;
+
+    // The shipped text carries the arm this build's backend gave, which is the
+    // only reason to believe the sentence on both machines instead of one.
+    AppGetTextTool read;
+    const std::string text = read.description();
+    if( text.find( atui::platform::appQueryTextClause(
+                       atui::platform::appQueryTextBounded() ) )
+        == std::string::npos ) return -4;
+    // And not the other one: a Windows image that also says its read can wait
+    // forever has been flattened back into one sentence for both.
+    if( text.find( atui::platform::appQueryTextBounded()
+                       ? unlimited : capped ) != std::string::npos ) return -5;
+
+    // The cap in the sentence is the cap in the seam. Written as a number in two
+    // files it drifts the first time somebody sizes a buffer differently.
+    const std::string cap =
+        atui::core::toString( (long)atui::platform::kMaxWindowText - 1 );
+    if( text.find( cap ) == std::string::npos ) return -6;
+
+    // Bad arguments die before the seam is reached, which is what lets these two
+    // run on a host with no desktop at all.
+    if( read.execute( "not json" ).find( "must be a JSON object" )
+        == std::string::npos ) return -7;
+    if( read.execute( "{}" ).find( "\"handle\" is required" )
+        == std::string::npos ) return -8;
+    if( read.execute( "{\"handle\":\"0x0\"}" ).find( "app_get_text: " )
+        == std::string::npos ) return -9;
+
+    // And the preview names the window, because the transcript is the record of
+    // what was read.
+    if( read.callPreview( "{\"handle\":\"0x1a00003\"}" ).find( "0x1a00003" )
+        == std::string::npos ) return -10;
     return 0;
 }
 
@@ -4464,6 +4529,8 @@ void init()
                    &test_desktop_acts_ask_by_name );
     register_test( "window_wait: its four answers and its clamp",
                    &test_window_wait_answers );
+    register_test( "app_get_text: the claim the backend can keep",
+                   &test_window_text_claim );
     register_test( "permission: paths", &test_permission_paths );
     register_test( "permission: links are judged by what they lead to",
                    &test_permission_links );

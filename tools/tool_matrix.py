@@ -23,7 +23,7 @@ the point of this file is to make a capability table fail loudly when it drifts:
     linux   measured on this host
     win     measured under wine
     wincon  measured under wine
-    era     measured under wine: all 11, and its --act windows lists the desktop.
+    era     measured under wine: all 13, and its --act windows lists the desktop.
             It sends nothing if built with BCC_NET=0 -- the network is a build
             option on this route, so the row says which build it measured
     os2, os2pm  NOT measured: no OS/2 emulator here.  Printed as rows saying
@@ -93,10 +93,12 @@ TARGETS = [
     dict(name="win",    how="wine",
          image=os.path.join(ROOT, "build-ow", "win", "atui.exe"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
-                   "app_launch", "app_close", "app_click", "app_set_text",
-                   "app_send_msg", "app_wait"],
-         note="measured under wine: 12 tools.  --act screenshot ran "
-              "unattended on 2026-12-16 with the desktop switch unlocked "
+                   "app_launch", "app_close", "app_click", "app_get_text",
+                   "app_set_text", "app_send_msg", "app_wait"],
+         note="measured under wine: 13 tools, and --act app_get_text read a "
+              "control belonging to another program -- wine's notepad status bar "
+              "answered '0x20072 says \"Ln 1, Col 1\"' and its empty edit "
+              "answered \"(nothing)\".  --act screenshot ran unattended on 2026-12-16 with the desktop switch unlocked "
               "and wrote a 1536x1024 BMP, the size its answer claimed, by "
               "the recipe wincon and era share -- BitBlt from the screen DC "
               "over the rectangle, which is the framebuffer rather than the "
@@ -105,11 +107,11 @@ TARGETS = [
     dict(name="wincon", how="wine", pty=True,
          image=os.path.join(ROOT, "build-ow", "wincon", "atui.exe"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
-                   "app_launch", "app_close", "app_click", "app_set_text",
-                   "app_send_msg", "app_wait"],
+                   "app_launch", "app_close", "app_click", "app_get_text",
+                   "app_set_text", "app_send_msg", "app_wait"],
          note="measured twice, and that is the point of the row.  This image "
               "offered 3 tools; tools/ow/build.sh now compiles it with "
-              "-DATUI_HAVE_WIN_DESKTOP=1, and the same probe reports the 12 above. "
+              "-DATUI_HAVE_WIN_DESKTOP=1, and the same probe reports the 13 above. "
               "The reason it used to carry 3 -- screen_none.cpp answering for "
               "\"a session with no desktop\" -- described a case, not this image: a "
               "console session normally has a desktop, and screen_win.cpp asks the "
@@ -123,10 +125,10 @@ TARGETS = [
     dict(name="era",    how="wine",
          image="/tmp/bccobj/appo/atui.exe",
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
-                   "app_launch", "app_close", "app_click", "app_set_text",
-                   "app_send_msg", "app_wait"],
+                   "app_launch", "app_close", "app_click", "app_get_text",
+                   "app_set_text", "app_send_msg", "app_wait"],
          note="measured under wine, of the image tools/bcc/bcc-run.sh gui-app "
-              "links today (BCC_NET=1 is the default as of 2026-12-16): 12 tools, "
+              "links today (BCC_NET=1 is the default as of 2026-12-16): 13 tools, "
               "and --act windows listed its own window ACTIVE plus a notepad.  "
               "--act screenshot ran unattended on 2026-12-16 and wrote a "
               "1536x1024 BMP, so the capture reaches the screen from a "
@@ -144,8 +146,8 @@ TARGETS = [
     dict(name="os2pm",  how="box",
          image="build-ow/os2pm/atui.exe",
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
-                   "app_launch", "app_close", "app_click", "app_set_text",
-                   "app_send_msg", "app_wait"],
+                   "app_launch", "app_close", "app_click", "app_get_text",
+                   "app_set_text", "app_send_msg", "app_wait"],
          note="derived, not measured: the PM backends answer yes to every "
               "capability; confirm on the box against this list"),
 ]
@@ -336,6 +338,21 @@ def judge_act(name, result, offered, waiting=False):
             return ("the tool is offered and the platform says no -- a promise "
                     "this target cannot keep: %s" % first, True)
         return ("unexpected answer: %s" % first, True)
+    if name == "app_get_text":
+        # Two honest answers and one lie.  A read that names what it read, and the
+        # refusal this act's handle is chosen to produce, both mean the tool ran
+        # and the seam answered.  "not available" means the registry offered a
+        # question the backend cannot ask, which is the defect this row exists to
+        # catch: the tool is gated on the same answer that makes the read
+        # possible, so that arm should be unreachable.
+        r = result.strip()
+        if r.startswith( "app_get_text:" ) and ( " says " in r
+                                                 or "no such window" in r ):
+            return (first, False)
+        if "not available on this platform" in result:
+            return ("the tool is offered and the platform says no -- a promise "
+                    "this target cannot keep: %s" % first, True)
+        return ("unexpected answer: %s" % first, True)
     return (first, False)
 
 
@@ -397,6 +414,21 @@ ACTS = {
         args='{"window":"atui-no-such-window","timeout_ms":400}',
         proof="no window matches 'atui-no-such-window' after ~400 ms; "
               "the listing held N window(s)"),
+    # Reading a window's text, asked of a handle that is not a window.  That is
+    # deliberate: the harness runs one call with fixed arguments, and no handle is
+    # fixed between desktop sessions, so the arm that can be asked every time is
+    # the refusal -- which is still a promise worth re-measuring, that a handle is
+    # checked against the live desktop before anything is sent at it.
+    #
+    # The positive arms need a window somebody else opened, so they were measured
+    # by hand on 2026-12-16 with wine's notepad running: all three Windows images
+    # read the frame ("0x10064 says \"Untitled - Notepad\""), a foreign control
+    # that holds text ("0x20072 says \"Ln 1, Col 1\"" -- the status bar, not a
+    # title), and a foreign control that holds none ("0x1006e says (nothing)" --
+    # notepad's empty edit, which is the empty-answer arm and not a failure).
+    "app_get_text": dict(
+        args='{"handle":"0x1"}',
+        proof="no such window (it may have closed since it was listed)"),
 }
 
 
@@ -616,20 +648,30 @@ def main():
             print("%-7s %-53s FAIL expected: %s" % (t["name"], got, ", ".join(exp)))
             rc = 1
         if act:
-            line, bad = judge_act(a.act, c.tool_result(),
-                                  names is not None and a.act in names,
-                                  waiting=waiting)
-            print("        act %-10s -> %s" % (a.act, line))
-            if bad:
-                rc = 1
-            # No artifact to check while a person is being waited for: the point of
-            # --ask-every is that the act did not run, and a missing file is that
-            # answer, not a second failure on top of it.
-            if a.act == "screenshot" and not bad and not waiting:
-                line, bad = check_shot(c.tool_result(), d)
-                print("        shot on disk -> %s" % line)
+            if exp is not None and a.act not in exp:
+                # The act asks for a tool this image does not offer, and the row
+                # above is what proves the table matches what this platform
+                # registers.  Asking a hands question of an image with no hands
+                # measures the question rather than the target, so it is reported
+                # and left alone; a tool that dropped out of the table fails two
+                # lines up, which is where that defect belongs.
+                print("        act %-10s -> not offered on this target: the tool "
+                      "table above is this row's answer" % a.act)
+            else:
+                line, bad = judge_act(a.act, c.tool_result(),
+                                      names is not None and a.act in names,
+                                      waiting=waiting)
+                print("        act %-10s -> %s" % (a.act, line))
                 if bad:
                     rc = 1
+                # No artifact to check while a person is being waited for: the point of
+                # --ask-every is that the act did not run, and a missing file is that
+                # answer, not a second failure on top of it.
+                if a.act == "screenshot" and not bad and not waiting:
+                    line, bad = check_shot(c.tool_result(), d)
+                    print("        shot on disk -> %s" % line)
+                    if bad:
+                        rc = 1
     print("\nRows for the boxes (this host has no OS/2):")
     for t in TARGETS:
         if t["how"] == "box" and t["name"] in wanted:

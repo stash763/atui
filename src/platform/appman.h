@@ -90,6 +90,37 @@ bool appPostMessage( const std::string &handle,
                      unsigned long mp2,
                      std::string &error );
 
+// The most text a read returns, including the terminator the APIs ask
+// for. Windows whose text is longer answer with the first part of it and
+// the truncated flag set: cutting is a fact the caller has to be told,
+// because "the title is 511 bytes" and "the title is longer than I was
+// willing to carry" are different findings.
+enum { kMaxWindowText = 512 };
+
+// Reads a window's own text -- the title of a window, the label on a
+// button, the contents of an edit control -- through the marshaled
+// WM_GETTEXT door. Unlike the acts above this asks the target something
+// and nothing it does is permanent, which is why the tool that wraps it
+// asks nothing of a person.
+//
+// The cost of asking is that the target has to answer, and the two
+// machines answer that differently: see appQueryTextBounded().
+bool appQueryWindowText( const std::string &handle,
+                         std::string &text,
+                         bool &truncated,
+                         std::string &error );
+
+// Whether the text query above can be made to give up. Windows sends
+// with a timeout; PM's WinQueryWindowText has none and inherits the
+// wedge of a wedged window, exactly as appSetWindowText already does.
+// The tool description is built from this answer rather than promising
+// something true on one backend and false on the other.
+bool appQueryTextBounded();
+
+// The clause for the tool text, as a function and not a sentence in the
+// tool: the same reason screen.h's windowStateClause exists.
+const char *appQueryTextClause( bool bounded );
+
 // Sleep, because acting and looking need breaths between them. The
 // tools that watch for a window to appear would otherwise spin.
 void appSleepMs( int ms );

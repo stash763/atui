@@ -83,6 +83,21 @@ bool appPostMessage( const std::string &handle,
     return false;
 }
 
+bool appQueryWindowText( const std::string &handle,
+                         std::string &text,
+                         bool &truncated,
+                         std::string &error )
+{
+    ( void ) handle; ( void ) text; ( void ) truncated;
+    error = kNoHands;
+    return false;
+}
+
+bool appQueryTextBounded()
+{
+    return false;
+}
+
 void appSleepMs( int ms )
 {
     if ( ms < 0 )

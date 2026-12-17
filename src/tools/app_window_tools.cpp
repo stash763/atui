@@ -1,15 +1,19 @@
-// Implementation of the four window acts. See app_window_tools.h.
+// Implementation of the five window acts. See app_window_tools.h.
 //
-// All four share the same posture, inherited from the measurements in
+// All five share the same posture, inherited from the measurements in
 // TESTING.md: handle strings are parsed and checked before anything is
 // posted, everything is posted (never sent -- a wedged target must not
 // be able to wedge the chat client), and the descriptions repeat the
 // landmines in writing because the machine cannot step around them
-// for the model. Notably absent: any app that types characters. WM_CHAR
-// into a foreign toolkit control intermittently kills the target inside
-// its own code; that door stays locked until a cooperative one exists.
+// for the model. The one exception is app_get_text, which has to wait
+// for an answer to read one, and what that costs is written into the
+// seam and into its text. Notably absent: any app that types characters.
+// WM_CHAR into a foreign toolkit control intermittently kills the target
+// inside its own code; that door stays locked until a cooperative one
+// exists.
 #include "tools/app_window_tools.h"
 
+#include "core/strutil.h"      // toString, for the cap in the description
 #include "platform/appman.h"
 #include "tools/json_args.h"
 
@@ -189,6 +193,81 @@ PermissionSubject AppClickTool::permissionSubject(
     return windowActSubject( argumentsJson );
 }
 
+// ------------------------------------------------------------- get_text
+
+const char *AppGetTextTool::name() const
+{
+    return "app_get_text";
+}
+
+const char *AppGetTextTool::description() const
+{
+    // The cap is stated from the constant rather than written again: a
+    // description that promises 4096 bytes while the seam carries 511 is the
+    // kind of lie only the model finds.
+    static const std::string text =
+        std::string(
+            "Read what a window says about itself: the title of a window, the "
+            "label on a button or static, the contents of an edit control. The "
+            "text comes from the window rather than from a picture of it -- the "
+            "call asks through the system's marshaled WM_GETTEXT door -- which "
+            "makes this the assertion half of driving another program: what "
+            "does this window say now, in text, without photographing it. "
+            "Three limits. A window that holds no text, or keeps it to "
+            "itself, answers with an empty string: that is an answer about "
+            "the message rather than proof the control is blank, so it is a "
+            "reason to look at the screen. Text longer than " )
+        + atui::core::toString( (long)atui::platform::kMaxWindowText - 1 )
+        + ( " bytes is cut, and the answer says so. And the answer comes out "
+            "of the target's own code, so the call has to wait for the target: " )
+        + atui::platform::appQueryTextClause(
+              atui::platform::appQueryTextBounded() )
+        + ".";
+    return text.c_str();
+}
+
+const char *AppGetTextTool::parametersSchema() const
+{
+    return "{\"type\":\"object\",\"properties\":{"
+           "\"handle\":{\"type\":\"string\",\"description\":"
+           "\"the window or control handle; a control's handle comes from the "
+           "windows tool with children=true\"}"
+           "},\"required\":[\"handle\"]}";
+}
+
+std::string AppGetTextTool::execute( const std::string &argumentsJson )
+{
+    if( !looksJsonObject( argumentsJson ) )
+        return "app_get_text: arguments must be a JSON object";
+
+    std::string handle;
+    if( !handleArg( argumentsJson, handle ) )
+        return "app_get_text: \"handle\" is required";
+
+    std::string text, error;
+    bool truncated = false;
+    if( !atui::platform::appQueryWindowText( handle, text, truncated, error ) )
+        return "app_get_text: " + error;
+
+    std::string out = "app_get_text: " + handle + " says ";
+    // Quoted either way, and the empty case says which kind of empty it is:
+    // the difference between "" and nothing at all is the whole of what a
+    // model can do with this answer, so the shape has to survive the trip.
+    out += text.empty() ? std::string( "(nothing)" )
+                        : "\"" + text + "\"";
+    if( truncated )
+        out += " [cut at " + atui::core::toString(
+                   (long)atui::platform::kMaxWindowText - 1 ) + " bytes]";
+    return out;
+}
+
+std::string AppGetTextTool::callPreview( const std::string &argumentsJson ) const
+{
+    std::string handle;
+    handleArg( argumentsJson, handle );   // same leniency as the call: see handleArg
+    return std::string( "read the text of " ) + handle;
+}
+
 // ------------------------------------------------------------ set_text
 
 const char *AppSetTextTool::name() const
@@ -343,6 +422,7 @@ PermissionSubject AppSendMsgTool::permissionSubject(
 
 AppCloseTool g_appCloseTool;
 AppClickTool g_appClickTool;
+AppGetTextTool g_appGetTextTool;
 AppSetTextTool g_appSetTextTool;
 AppSendMsgTool g_appSendMsgTool;
 

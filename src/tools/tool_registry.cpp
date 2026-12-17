@@ -156,6 +156,14 @@ void registerDefaults()
     {
         r.add( &g_appCloseTool );
         r.add( &g_appClickTool );
+        // The read goes with the acts it reads, not with the window listing, for
+        // one reason: getting text out of another program is a message into that
+        // program on every backend that can do it, so the capability that decides
+        // whether it is possible is the hands one. Listing windows on a desktop
+        // that cannot send them a message tells a model the title the window
+        // manager carries, and nothing more; offering this tool there would be
+        // offering a question nothing answers.
+        r.add( &g_appGetTextTool );
         r.add( &g_appSetTextTool );
         r.add( &g_appSendMsgTool );
         r.add( &g_appWaitTool );

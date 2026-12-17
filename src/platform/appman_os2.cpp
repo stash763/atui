@@ -240,6 +240,75 @@ bool appPostMessage( const std::string &handle,
     return postTo( handle, (ULONG)msg, mp1, mp2, "send_msg", error );
 }
 
+bool appQueryWindowText( const std::string &handle,
+                         std::string &text,
+                         bool &truncated,
+                         std::string &error )
+{
+    truncated = false;
+    unsigned long raw = 0;
+    if ( !parseWindowHandle( handle, raw ) )
+    {
+        error = "not a window handle (list windows first)";
+        return false;
+    }
+    const HAB hab = anchor();
+    if ( hab == 0 )
+    {
+        error = "no PM anchor (WinInitialize failed)";
+        return false;
+    }
+    const HWND hwnd = (HWND)raw;
+    if ( !WinIsWindow( hab, hwnd ) )
+    {
+        error = "no such window (it may have closed since it was listed)";
+        return false;
+    }
+
+    // The read that is symmetric with WinSetWindowText above: PM marshals
+    // the buffer for WM_GETTEXT exactly as it marshals it for WM_SETTEXT,
+    // so this crosses into another address space through the one door the
+    // system marshals rather than through a raw pointer from this world.
+    //
+    // The spelling is the one screen_os2.cpp's listing uses and the pmdrive
+    // probe drove against live windows: the headers this tree compiles
+    // against declare the query as (hwnd, cch, buffer), with no source flag,
+    // and the length as (hwnd).  Writing the four-argument form a book
+    // describes would be believing a document over the header the call is
+    // compiled against, and PM's SF_TEXT is not in them at all.
+    //
+    // What it does not have is a timeout. WinQueryWindowText is a send with
+    // no way to give up, so a target that is not pumping messages holds
+    // this call -- the same exposure setting a window's text already has,
+    // and the reason appQueryTextBounded() answers no on this backend and
+    // the tool says so in its own text.
+    char buf[ kMaxWindowText ];
+    buf[ 0 ] = '\0';
+    const LONG got = WinQueryWindowText( hwnd, (LONG)kMaxWindowText - 1, buf );
+    if ( got < 0 )
+    {
+        error = "query_text: WinQueryWindowText refused";
+        return false;
+    }
+    buf[ kMaxWindowText - 1 ] = '\0';
+    text = buf;
+    // Zero is not treated as a failure: it is a window that answered with
+    // nothing, which is what the empty text the tool describes means, and the
+    // listing above calls the same zero "no title" for the same reason.
+
+    // The length is asked separately, and cheaply: it lives in the window
+    // structure rather than in the target's code, so this is not another
+    // round trip, and it turns "the buffer happened to fill up" into a fact.
+    const ULONG len = WinQueryWindowTextLength( hwnd );
+    truncated = ( len + 1 >= (ULONG)kMaxWindowText );
+    return true;
+}
+
+bool appQueryTextBounded()
+{
+    return false;
+}
+
 void appSleepMs( int ms )
 {
     if ( ms < 0 )

@@ -75,5 +75,18 @@ bool parseMessageWord( const std::string &text, unsigned long &out )
     return parseNumber( text, out, true );
 }
 
+const char *appQueryTextClause( bool bounded )
+{
+    // Both arms have to say themselves. The bounded one is the promise
+    // worth making; the unbounded one is the trap a model would otherwise
+    // walk into -- a read that never returns looks like a tool that is
+    // slow, and the chat turn dies with no explanation.
+    return bounded
+        ? "the wait is capped, so a busy or hung window is refused rather "
+          "than waited on"
+        : "the query has no timeout, so a window that is not taking messages "
+          "holds this call too -- the same risk setting its text takes";
+}
+
 } // namespace atui::platform
 } // namespace atui
