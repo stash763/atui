@@ -38,7 +38,11 @@ namespace tools {
 // cannot lose a brace and cannot drift.
 #if defined( __OS2__ )
 #  define ATUI_CLICK_ANNOUNCERS "standard PM buttons"
-#  define ATUI_SETTEXT_REFUSERS "; SPIN-family controls keep their own text and refuse"
+#  define ATUI_SETTEXT_REFUSERS " SPIN-family controls keep their own text and refuse."
+// The one death this door is closed over was measured on PM, so it is named on
+// PM.  Elsewhere the tool is still absent -- nothing offers typing -- but the
+// reason belongs to the machine where the dying was seen.
+#  define ATUI_TYPING_NOTE "typing characters into a foreign window by message is not offered because it kills targets"
 #else
 // No claim about spin controls here, deliberately.  What the PM sentence said was
 // measured on PM; Windows' up-down controls were never measured with this tool on
@@ -49,6 +53,7 @@ namespace tools {
 // that the door answered, not that anything displayed.
 #  define ATUI_CLICK_ANNOUNCERS "standard dialog buttons"
 #  define ATUI_SETTEXT_REFUSERS ""
+#  define ATUI_TYPING_NOTE "typing characters into a foreign window is not offered: no typing tool exists here"
 #endif
 
 namespace {
@@ -84,11 +89,18 @@ const char *AppCloseTool::name() const
 
 const char *AppCloseTool::description() const
 {
-    return "Ask a window to close by posting it WM_CLOSE -- the polite "
-           "door: the target gets its normal close path and can save "
-           "its work or refuse. Pass the handle exactly as the windows "
-           "tool printed it. Confirm with the windows tool afterwards: "
-           "a refused or ignored close leaves the window listed.";
+    // The door is named from the seam: WM_CLOSE on Win32 and PM,
+    // WM_DELETE_WINDOW on X11.  The name is what a reader would look up, so
+    // one fixed Windows word in a Linux image is a wrong pointer to a manual
+    // rather than a detail.
+    static const std::string text =
+        std::string( "Ask a window to close by sending it " )
+        + atui::platform::appCloseDoorName()
+        + " -- the polite door: the target gets its normal close path and "
+          "can save its work or refuse. Pass the handle exactly as the "
+          "windows tool printed it. Confirm with the windows tool "
+          "afterwards: a refused or ignored close leaves the window listed.";
+    return text.c_str();
 }
 
 const char *AppCloseTool::parametersSchema() const
@@ -111,7 +123,8 @@ std::string AppCloseTool::execute( const std::string &argumentsJson )
     std::string error;
     if( !atui::platform::appCloseWindow( handle, error ) )
         return "app_close: " + error;
-    return "app_close: WM_CLOSE posted to " + handle
+    return "app_close: " + handle + " was sent "
+           + atui::platform::appCloseDoorName()
            + " (confirm with the windows tool)";
 }
 
@@ -206,20 +219,18 @@ const char *AppGetTextTool::description() const
     // description that promises 4096 bytes while the seam carries 511 is the
     // kind of lie only the model finds.
     static const std::string text =
-        std::string(
-            "Read what a window says about itself: the title of a window, the "
-            "label on a button or static, the contents of an edit control. The "
-            "text comes from the window rather than from a picture of it -- the "
-            "call asks through the system's marshaled WM_GETTEXT door -- which "
-            "makes this the assertion half of driving another program: what "
+        std::string( "Read what a window says about itself: " )
+        + atui::platform::windowTextReachClause(
+              atui::platform::windowTextReach() )
+        + ( ". This is the assertion half of driving another program: what "
             "does this window say now, in text, without photographing it. "
             "Three limits. A window that holds no text, or keeps it to "
             "itself, answers with an empty string: that is an answer about "
             "the message rather than proof the control is blank, so it is a "
             "reason to look at the screen. Text longer than " )
         + atui::core::toString( (long)atui::platform::kMaxWindowText - 1 )
-        + ( " bytes is cut, and the answer says so. And the answer comes out "
-            "of the target's own code, so the call has to wait for the target: " )
+        + ( " bytes is cut, and the answer says so. And the answer has to be "
+            "fetched from where the text lives, so the call waits for it: " )
         + atui::platform::appQueryTextClause(
               atui::platform::appQueryTextBounded() )
         + ".";
@@ -277,14 +288,19 @@ const char *AppSetTextTool::name() const
 
 const char *AppSetTextTool::description() const
 {
-    return "Replace a window's text through the system's marshaled "
-           "WM_SETTEXT door (titles accept it; plain edit controls "
-           "usually do" ATUI_SETTEXT_REFUSERS "). A call that succeeds "
-           "means the door answered, not that the control shows the "
-           "text: check the effect with the screenshot tool. This is "
-           "the only text-replacement door there is: "
-           "typing characters into a foreign window by message is not "
-           "offered because it kills targets.";
+    // Built from the seam's write clause, which is the mirror of the read's:
+    // where a desktop can put text at a window it can take it back, and where
+    // it can only reach the window's name this says so instead of describing
+    // a door that does not exist there.
+    static const std::string text =
+        std::string( atui::platform::windowTextWriteClause(
+                         atui::platform::windowTextReach() ) )
+        + ATUI_SETTEXT_REFUSERS
+        + " A call that succeeds means the door answered, not that the "
+          "program shows the text: read it back, or look at the screen. "
+          "This is the only text-replacement door there is: "
+          ATUI_TYPING_NOTE ".";
+    return text.c_str();
 }
 
 const char *AppSetTextTool::parametersSchema() const
@@ -311,7 +327,11 @@ std::string AppSetTextTool::execute( const std::string &argumentsJson )
     std::string error;
     if( !atui::platform::appSetWindowText( handle, text, error ) )
         return "app_set_text: " + error;
-    return "app_set_text: window text set on " + handle;
+    // "text" on the desktops whose windows answer for their controls, "name"
+    // on the one where only the name is on the wire: the line a model keeps
+    // should not overstate what was written.
+    return std::string( "app_set_text: " ) + atui::platform::appTextNoun()
+           + " set on " + handle;
 }
 
 std::string AppSetTextTool::approvalSummary( const std::string &argumentsJson ) const

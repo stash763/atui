@@ -155,17 +155,25 @@ void registerDefaults()
     if( atui::platform::appPostAvailable() )
     {
         r.add( &g_appCloseTool );
-        r.add( &g_appClickTool );
-        // The read goes with the acts it reads, not with the window listing, for
-        // one reason: getting text out of another program is a message into that
-        // program on every backend that can do it, so the capability that decides
-        // whether it is possible is the hands one. Listing windows on a desktop
-        // that cannot send them a message tells a model the title the window
-        // manager carries, and nothing more; offering this tool there would be
-        // offering a question nothing answers.
+        // Pressing a button is its own capability question, because there is a
+        // desktop with hands and no press: X11 reads and writes window names and
+        // has no message-level click, and the device door there moves the
+        // pointer the person in front of the machine is using.
+        if( atui::platform::appClickAvailable() )
+            r.add( &g_appClickTool );
+        // The read goes with the acts it reads, not with the window listing,
+        // because it is the same reach as the write beside it: where a desktop can
+        // put text at a window it can take text back, and where it can do neither
+        // there is nothing to ask.  What the read can reach differs between the
+        // backends -- and says so, from windowTextReach(), rather than promising
+        // control text on a desktop whose only text on the wire is a name.
         r.add( &g_appGetTextTool );
         r.add( &g_appSetTextTool );
-        r.add( &g_appSendMsgTool );
+        // And the escape hatch is its own question for the same reason: on a
+        // desktop whose value-only message is a ClientMessage, a WM_* number is
+        // not the act this tool's name describes.
+        if( atui::platform::appSendMsgAvailable() )
+            r.add( &g_appSendMsgTool );
         r.add( &g_appWaitTool );
     }
 }

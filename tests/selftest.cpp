@@ -2636,6 +2636,33 @@ int test_window_text_claim()
     if( text.find( atui::platform::appQueryTextBounded()
                        ? unlimited : capped ) != std::string::npos ) return -5;
 
+    // What the read can reach, said once and from the seam.  This is the
+    // X11/Windows difference that matters most to the tool: WM_GETTEXT reads a
+    // button's label, and on X11 the label is not on the wire.  A build that
+    // ships the other arm's sentence is a build telling a model to go looking
+    // for text that no protocol can bring back.
+    const atui::platform::WindowTextReach reach = atui::platform::windowTextReach();
+    if( text.find( atui::platform::windowTextReachClause( reach ) )
+        == std::string::npos ) return -11;
+    if( text.find( atui::platform::windowTextReachClause( reach
+                         == atui::platform::kTextReachWindowNamesOnly
+                         ? atui::platform::kTextReachWindowsAndControls
+                         : atui::platform::kTextReachWindowNamesOnly ) )
+        != std::string::npos ) return -12;
+
+    // The write says the same reach, and the close names the door this desktop
+    // rings -- WM_CLOSE on Win32 and PM, WM_DELETE_WINDOW on X11.  Both are the
+    // word a reader would look up, so both are checked as shipped.
+    AppSetTextTool write;
+    if( std::string( write.description() ).find(
+            atui::platform::windowTextWriteClause( reach ) )
+        == std::string::npos ) return -13;
+    AppCloseTool closeTool;
+    if( std::string( closeTool.description() ).find(
+            atui::platform::appCloseDoorName() ) == std::string::npos ) return -14;
+    if( std::string( closeTool.execute( "not json" ) ).find( "must be a JSON" )
+        == std::string::npos ) return -15;
+
     // The cap in the sentence is the cap in the seam. Written as a number in two
     // files it drifts the first time somebody sizes a buffer differently.
     const std::string cap =

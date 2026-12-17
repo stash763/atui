@@ -50,6 +50,18 @@ bool appLaunchAvailable();
 // with errors.
 bool appPostAvailable();
 
+// Whether a button can be pressed here. Separately asked because there
+// is a desktop where the rest of the hands exist and this one does not:
+// X11 has no message-level press, and the device door (XTEST) writes to
+// the pointer the person in front of the machine is using.
+bool appClickAvailable();
+
+// Whether the escape hatch -- one message, value-only parameters -- has
+// a meaning here. X11 says no: its value-only door is a ClientMessage,
+// and posting a WM_* number into one would be this tool's name over a
+// different act.
+bool appSendMsgAvailable();
+
 // --- The acts. ---
 
 // Starts `program` (an absolute path the caller checked exists). On
@@ -96,6 +108,38 @@ bool appPostMessage( const std::string &handle,
 // because "the title is 511 bytes" and "the title is longer than I was
 // willing to carry" are different findings.
 enum { kMaxWindowText = 512 };
+
+// The name of the polite close request as this desktop calls it, in the
+// words its own documentation uses: WM_CLOSE on Win32 and PM,
+// WM_DELETE_WINDOW on X11.  The tools print this rather than one fixed
+// name, because the name is the thing a reader would look up, and a
+// Windows word in a Linux image sends them to the wrong manual.
+const char *appCloseDoorName();
+
+// What the text act's subject is called on this desktop, for the one line
+// the tools print when they succeed: "text" where a window answers for its
+// controls, "name" where the only text there is, is the window's own.
+const char *appTextNoun();
+
+// What a text act can reach on this desktop, which is not the same
+// everywhere: the message doors carry a window's text wherever windows
+// are sent messages, and on X11 nothing on the wire knows what a widget
+// says.
+enum WindowTextReach {
+    kTextReachWindowsAndControls = 0,
+    kTextReachWindowNamesOnly    = 1
+};
+
+WindowTextReach windowTextReach();
+
+// ...and the clause the text acts build their description from, for the
+// usual reason: a sentence that is true on one backend and false on
+// another is a defect in the sentence, not in the backend.
+const char *windowTextReachClause( WindowTextReach reach );
+
+// The same for the write, because what a write can reach is the mirror of
+// what a read can, and the door's name differs too.
+const char *windowTextWriteClause( WindowTextReach reach );
 
 // Reads a window's own text -- the title of a window, the label on a
 // button, the contents of an edit control -- through the marshaled

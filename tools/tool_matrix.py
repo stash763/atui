@@ -76,10 +76,25 @@ TARGETS = [
     dict(name="linux",  how="native", pty=True,
          image=os.path.join(ROOT, "build", "atui"),
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows",
-                   "window_wait"],
+                   "window_wait", "app_launch", "app_close", "app_get_text",
+                   "app_set_text", "app_wait"],
          note="measured against the X display this box really has (:0, Xorg 21.1.11; "
               "MATE, from the classes in its own listing -- Marco, Caja, "
-              "mate-screensaver): 6 tools, and --act windows listed 14 top-level "
+              "mate-screensaver): 11 tools -- the hands came to X11 on 2026-12-16 "
+              "(launch, close, and the text pair), with app_click and app_send_msg "
+              "deliberately absent: X11's press is XTEST, which moves the pointer of "
+              "the session a person is using, and its value-only message is a "
+              "ClientMessage, which a WM_* number is not.  The hands were measured "
+              "in a nested server (Xephyr on :1), not on this box's :0: a live "
+              "desktop is somebody's desktop, and an act aimed at a window that was "
+              "merely guessed at is exactly what [permissions] desktop_acts exists "
+              "to make somebody else's decision.  Inside :1, launched xclock was "
+              "found by name, read (0x20000a says \"xclock\"), renamed (read back as "
+              "\"atui drove this\"), and closed (WM_DELETE_WINDOW, and out of the "
+              "listing one second later).  tools/x11_hands_test.py drives that "
+              "sequence and refuses to act unless exactly one window in the "
+              "nested server matches the program it launched.  --act windows "
+              "listed 14 top-level "
               "windows whose output contained both the ACTIVE and the iconic marker "
               "-- which is what makes this backend's windowStateKnown() an answer "
               "rather than an assumption.  Its screenshot description carries the "

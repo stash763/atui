@@ -115,6 +115,7 @@ set(ATUI_SOURCES
     "${ATUI_SRC_DIR}/platform/appman.cpp"
     "${ATUI_SRC_DIR}/platform/appman_os2.cpp"
     "${ATUI_SRC_DIR}/platform/appman_win.cpp"
+    "${ATUI_SRC_DIR}/platform/appman_x11.cpp"
     "${ATUI_SRC_DIR}/platform/appman_none.cpp"
     "${ATUI_SRC_DIR}/tools/screenshot_tool.cpp"
     "${ATUI_SRC_DIR}/tools/windows_tool.cpp"

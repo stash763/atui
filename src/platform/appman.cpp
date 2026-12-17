@@ -88,5 +88,37 @@ const char *appQueryTextClause( bool bounded )
           "holds this call too -- the same risk setting its text takes";
 }
 
+const char *windowTextReachClause( WindowTextReach reach )
+{
+    // Both arms have to say themselves, and the names-only arm has to say
+    // what it cannot do: on X11 a window inside somebody else's program
+    // answers with no text because there is no protocol for asking, and an
+    // answer that reads like a refusal sends the model off to retry the
+    // question in a different shape.  The door is named inside the clause
+    // for the same reason: WM_GETTEXT is a Windows door, and a Linux image
+    // that mentions it sends the reader to a manual with no answer in it.
+    return reach == kTextReachWindowNamesOnly
+        ? "the window's name: the title the window manager shows, read from "
+          "the server's own record of the window rather than from the program "
+          "that drew in it.  What a widget inside a program displays lives "
+          "inside that program, and nothing on this desktop's wire asks for "
+          "it, so a window with no name answers with none"
+        : "whatever the window itself answers, asked through its own message "
+          "door (WM_GETTEXT): its title, a control's label, the contents of "
+          "an edit field, including controls inside another program";
+}
+
+const char *windowTextWriteClause( WindowTextReach reach )
+{
+    return reach == kTextReachWindowNamesOnly
+        ? "Replace a window's name: this is the same text the listing reads, "
+          "written through to the window manager (WM_NAME and _NET_WM_NAME), "
+          "so the windows tool shows it and a person at the screen sees it in "
+          "the title bar.  What is inside a control is not on this desktop's "
+          "wire and cannot be written here"
+        : "Replace a window's text through the system's marshaled WM_SETTEXT "
+          "door: titles accept it, and plain edit controls usually do.";
+}
+
 } // namespace atui::platform
 } // namespace atui

@@ -2,12 +2,14 @@
 //
 // Every capability says no, every call fails with the same quiet
 // sentence, and the registry then never tells the model it has hands
-// on this machine. X11's answer (XTEST, which is the real device door
-// there and will not have the OS/2 MLE story in its future) replaces
-// this file's silence when someone builds it.
+// on this machine. X11 has its own answer now (appman_x11.cpp: start a
+// program, ask a window to close, read and set its name) and takes the
+// whole set when ATUI_HAVE_X11 is defined, which is why that mark is in
+// the guard below rather than leaving two files defining one symbol.
 #include "platform/appman.h"
 
-#if !defined( ATUI_HAVE_OS2_PM ) && !defined( ATUI_HAVE_WIN_DESKTOP )
+#if !defined( ATUI_HAVE_OS2_PM ) && !defined( ATUI_HAVE_WIN_DESKTOP ) \
+    && !defined( ATUI_HAVE_X11 )
 
 #if defined( __OS2__ )
 #define INCL_DOSPROCESS
@@ -37,6 +39,34 @@ bool appLaunchAvailable()
 bool appPostAvailable()
 {
     return false;
+}
+
+bool appClickAvailable()
+{
+    return false;
+}
+
+bool appSendMsgAvailable()
+{
+    return false;
+}
+
+const char *appCloseDoorName()
+{
+    // No act prints this -- the tool is never registered here -- but the
+    // seam answers a question rather than an empty string, so that a build
+    // which grows a hand gets a sentence and not a placeholder.
+    return "the desktop's close request";
+}
+
+const char *appTextNoun()
+{
+    return "text";
+}
+
+WindowTextReach windowTextReach()
+{
+    return kTextReachWindowsAndControls;
 }
 
 bool appLaunch( const std::string &program,

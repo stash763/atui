@@ -91,6 +91,31 @@ bool appPostAvailable()
     return true;
 }
 
+bool appClickAvailable()
+{
+    return true;
+}
+
+bool appSendMsgAvailable()
+{
+    return true;
+}
+
+const char *appCloseDoorName()
+{
+    return "WM_CLOSE";
+}
+
+const char *appTextNoun()
+{
+    return "text";
+}
+
+WindowTextReach windowTextReach()
+{
+    return kTextReachWindowsAndControls;
+}
+
 bool appLaunch( const std::string &program,
                 std::string &how,
                 unsigned long &pid,
