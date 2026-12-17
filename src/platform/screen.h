@@ -150,6 +150,28 @@ void findWindows( const std::vector<WindowInfo> &list,
                   const std::string &query,
                   std::vector< const WindowInfo * > &out );
 
+// The same search, one level deeper: top levels first, and their children
+// only if nothing at the top matched.  `parents` is parallel to `out` and
+// says which window each child belongs to (it may be null when the caller
+// does not care).
+//
+// This exists because a window manager that reparents hides a program's own
+// identity one level down: measured with marco on 2026-12-17, xclock's
+// top-level line is an unnamed, unclassed frame and the "xclock"/XClock name
+// is on its child, so a top-level-only search cannot find the program that is
+// sitting there running.  XToolkit is not exotic -- any client whose toolkit
+// makes a shell window lands in the same shape -- and on the other backends
+// this reaches controls, which is what a named button means over there.
+//
+// It is a separate function rather than a flag on the one above because the
+// default has to stay the narrow search: "which window did they mean" is a
+// question with one answerable meaning at the top level, and a search that
+// quietly widens is how the wrong window gets a close sent to it.
+void findWindowsDeep( const std::vector<WindowInfo> &list,
+                      const std::string &query,
+                      std::vector< const WindowInfo * > &out,
+                      std::vector< const WindowInfo * > *parents );
+
 // "atui_shot_1.bmp" in the working directory, bumping past existing files.
 std::string defaultShotPath();
 

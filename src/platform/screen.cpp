@@ -75,6 +75,24 @@ void formatOne( const WindowInfo &win, const char *indent,
     out += '\n';
 }
 
+// One pushed result of the deep search, with its parent kept parallel.  A
+// helper rather than two loops because the two vectors have to stay the same
+// length or the answer lies about which window a child belongs to.
+//
+// It lives in this file's one anonymous namespace rather than a second one:
+// measured by the sweep, Borland C++ answers a second `namespace {` in the
+// same translation unit with "Multiple declaration for
+// 'atui::platform::<unnamedNS>'" and then cannot see the helpers the rest of
+// the file just called.
+void pushFound( const WindowInfo *win, const WindowInfo *parent,
+                std::vector< const WindowInfo * > &out,
+                std::vector< const WindowInfo * > *parents )
+{
+    out.push_back( win );
+    if( parents )
+        parents->push_back( parent );
+}
+
 } // anonymous namespace
 
 std::string formatWindows( const std::vector<WindowInfo> &list )
@@ -162,6 +180,63 @@ void findWindows( const std::vector<WindowInfo> &list,
         if( !list[ i ].cls.empty()
             && lowerAscii( list[ i ].cls ).find( q ) != std::string::npos )
             out.push_back( &list[ i ] );
+    }
+}
+
+void findWindowsDeep( const std::vector<WindowInfo> &list,
+                      const std::string &query,
+                      std::vector< const WindowInfo * > &out,
+                      std::vector< const WindowInfo * > *parents )
+{
+    findWindows( list, query, out );
+    if( parents )
+    {
+        core::clearAll( *parents );
+        // Kept parallel even when nothing was found below: a top-level match
+        // has no parent, and "no parent" has to be a entry in the vector
+        // rather than a shorter vector, or every caller has to know which
+        // kind of empty it is looking at.
+        for( size_t i = 0; i < out.size(); ++i )
+            parents->push_back( 0 );
+    }
+    if( !out.empty() )
+        return;
+    if( query.empty() )
+        return;
+
+    // Nothing at the top.  One level down, same rules and the same order --
+    // handle, then title, then class -- so the deep search is the narrow one
+    // looking harder, not a different question.
+    for( size_t i = 0; i < list.size(); ++i )
+    {
+        for( size_t j = 0; j < list[ i ].children.size(); ++j )
+        {
+            if( list[ i ].children[ j ].handle == query )
+                pushFound( &list[ i ].children[ j ], &list[ i ], out, parents );
+        }
+        if( !out.empty() )
+            return;
+    }
+
+    const std::string q = lowerAscii( query );
+    for( int pass = 0; pass < 2; ++pass )
+    {
+        for( size_t i = 0; i < list.size(); ++i )
+        {
+            for( size_t j = 0; j < list[ i ].children.size(); ++j )
+            {
+                const WindowInfo &kid = list[ i ].children[ j ];
+                // A copy rather than a const reference bound to a conditional:
+                // these strings are short, and the reference form is the kind of
+                // thing an older compiler reads as converting an int to a string.
+                const std::string field = ( pass == 0 ) ? kid.title : kid.cls;
+                if( !field.empty()
+                    && lowerAscii( field ).find( q ) != std::string::npos )
+                    pushFound( &kid, &list[ i ], out, parents );
+            }
+        }
+        if( !out.empty() )
+            return;
     }
 }
 

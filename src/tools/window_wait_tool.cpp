@@ -124,7 +124,8 @@ const char *WindowWaitTool::description() const
                      "after a guess at how long to sleep. Pass the same query the "
                      "windows tool takes -- a handle, or text matched "
                      "case-insensitively against titles then classes, top-level "
-                     "windows only -- and expect=\"appear\" (the default) or "
+                     "windows only unless children=true -- and "
+                     "expect=\"appear\" (the default) or "
                      "\"disappear\". timeout_ms defaults to 5000 and is capped at "
                      "15000. Use this wherever the next step depends on a window: "
                      "after launching a program, to see its window rather than an "
@@ -133,7 +134,12 @@ const char *WindowWaitTool::description() const
                      "limits worth knowing: an absence cannot be told from a "
                      "window that was never open, so look first when what matters "
                      "is that it closed; and the listing this polls is capped, so "
-                     "a timeout says how many windows it was looking through." );
+                     "a timeout says how many windows it was looking through. "
+                     "When a launch sits out its whole deadline on a desktop that "
+                     "works, pass children=true: a window manager that reparents "
+                     "can leave the frame unnamed while the program's own name "
+                     "sits on its child, and any toolkit that makes a shell "
+                     "window does exactly that." );
     return text.c_str();
 }
 
@@ -144,6 +150,9 @@ const char *WindowWaitTool::parametersSchema() const
            "\"handle or title text to wait for, matched as the windows tool matches\"},"
            "\"expect\":{\"type\":\"string\",\"description\":"
            "\"appear (default) or disappear\"},"
+           "\"children\":{\"type\":\"boolean\",\"description\":"
+           "\"search inside listed windows too: for programs whose name is on a "
+           "child of the frame that gets listed\"},"
            "\"timeout_ms\":{\"type\":\"integer\",\"description\":"
            "\"how long to wait, default 5000, capped at 15000\"}"
            "},\"required\":[\"window\"]}";
@@ -186,6 +195,13 @@ std::string WindowWaitTool::execute( const std::string &argumentsJson )
     }
     const long timeoutMs = windowWaitTimeoutMs( requested );
 
+    // Whether to look one level down.  Off by default, like the listing: the
+    // narrow search is the one where "which window" has one answer, and asking
+    // for the deep one is cheap once a program's name turns out to live on a
+    // child of its frame.
+    bool children = false;
+    jsonBoolArg( argumentsJson, "children", children );
+
     const std::chrono::steady_clock::time_point start    =
         std::chrono::steady_clock::now();
     const std::chrono::steady_clock::time_point deadline =
@@ -199,7 +215,7 @@ std::string WindowWaitTool::execute( const std::string &argumentsJson )
         // helper is what every other empty-a-container site in this program uses.
         atui::core::clearAll( list );
         bool cutOff = false;
-        if( !atui::platform::listWindows( list, false, &cutOff ) )
+        if( !atui::platform::listWindows( list, children, &cutOff ) )
         {
             // Not retried. A seam that cannot read the list at all is not a window
             // that has not appeared yet, and sitting on the difference for fifteen
@@ -208,10 +224,24 @@ std::string WindowWaitTool::execute( const std::string &argumentsJson )
         }
 
         std::vector< const atui::platform::WindowInfo * > found;
-        atui::platform::findWindows( list, query, found );
+        std::vector< const atui::platform::WindowInfo * > parents;
+        if( children )
+            atui::platform::findWindowsDeep( list, query, found, &parents );
+        else
+            atui::platform::findWindows( list, query, found );
 
         std::string handle;
-        if( !found.empty() ) handle = found[ 0 ]->handle;
+        if( !found.empty() )
+        {
+            handle = found[ 0 ]->handle;
+            // Named where it was found.  Under a reparenting window manager the
+            // window that carries a program's name is usually a child of the
+            // frame that gets listed, so an answer that gives the handle and
+            // nothing else leaves the model to work out which program it just
+            // waited for.
+            if( children && !parents.empty() && parents[ 0 ] )
+                handle += " (child of " + parents[ 0 ]->handle + ")";
+        }
 
         const bool timeLeft = std::chrono::steady_clock::now() < deadline;
         const WindowWaitOutcome outcome =

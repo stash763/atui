@@ -182,6 +182,64 @@ int test_find_class_only_when_title_misses()
     return 0;
 }
 
+// The deep search: what a reparenting window manager hides.  Measured with
+// marco on 2026-12-17 -- xclock's top-level line is an unnamed, unclassed
+// frame, and the name that identifies the program is on its child -- so the
+// narrow search below finding nothing is the bug this exists for, and the
+// narrow search still finding nothing is the guarantee that widening is
+// opt-in.
+int test_find_deep_children()
+{
+    std::vector<WindowInfo> all;
+    WindowInfo frame = makeWindow( "0xb7e281", "", "" );
+    frame.children.push_back( makeWindow( "0x5c0000a", "xclock", "XClock" ) );
+    frame.children.push_back( makeWindow( "0x5c0000b", "", "" ) );
+    WindowInfo panel = makeWindow( "0x1a", "Chat", "Atui" );
+    panel.children.push_back( makeWindow( "0x1b", "", "SendButton" ) );
+    all.push_back( frame );
+    all.push_back( panel );
+
+    std::vector<const WindowInfo *> hits;
+    std::vector<const WindowInfo *> parents;
+
+    // One level down, and the parent comes back with it.
+    atui::platform::findWindows( all, "xclock", hits );
+    if( !hits.empty() )
+        return -1;                                   // top-level search stays narrow
+    atui::platform::findWindowsDeep( all, "xclock", hits, &parents );
+    if( hits.size() != 1 || hits[ 0 ]->handle != "0x5c0000a" )
+        return -2;
+    if( parents.size() != 1 || parents[ 0 ] == 0
+        || parents[ 0 ]->handle != "0xb7e281" )
+        return -3;
+
+    // A child found by class works too: the child of an unnamed frame is
+    // reached on the same rules, title first then class.
+    atui::platform::findWindowsDeep( all, "sendbutton", hits, &parents );
+    if( hits.size() != 1 || hits[ 0 ]->handle != "0x1b"
+        || parents[ 0 ]->handle != "0x1a" )
+        return -4;
+
+    // Top level wins outright: widening may find more windows, never a second
+    // answer to a query the top level already answered.
+    atui::platform::findWindowsDeep( all, "Chat", hits, &parents );
+    if( hits.size() != 1 || hits[ 0 ]->handle != "0x1a" )
+        return -5;
+    if( parents.size() != 1 || parents[ 0 ] != 0 )
+        return -6;                                   // parallel: a top level has no parent
+
+    // A handle is a handle at either level, and the empty query still matches
+    // nothing at either.
+    atui::platform::findWindowsDeep( all, "0x5c0000b", hits, &parents );
+    if( hits.size() != 1 || parents[ 0 ] == 0
+        || parents[ 0 ]->handle != "0xb7e281" )
+        return -7;
+    atui::platform::findWindowsDeep( all, "", hits, &parents );
+    if( !hits.empty() || !parents.empty() )
+        return -8;
+    return 0;
+}
+
 // --- listing text -------------------------------------------------------
 
 int test_format_windows_shape()
@@ -262,6 +320,7 @@ void init_screen_tests()
                    test_find_title_substring_case_insensitive );
     register_test( "find_class_fallback",
                    test_find_class_only_when_title_misses );
+    register_test( "find_deep_children", test_find_deep_children );
     register_test( "format_windows_shape", test_format_windows_shape );
     register_test( "format_folds_titles", test_format_folds_titles );
     register_test( "ensure_image_path", test_ensure_image_path );

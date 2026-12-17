@@ -93,7 +93,14 @@ TARGETS = [
               "\"atui drove this\"), and closed (WM_DELETE_WINDOW, and out of the "
               "listing one second later).  tools/x11_hands_test.py drives that "
               "sequence and refuses to act unless exactly one window in the "
-              "nested server matches the program it launched.  --act windows "
+              "nested server matches the program it launched.  A nested desktop "
+              "with a window manager in it (marco on :1) is where the reparenting "
+              "case lives, and it is ugly: the listing read \"0x200053 184x209 "
+              "\\\"\\\" class:-\" with \"0x40000a 164x164 \\\"xclock\\\" class:XClock\" "
+              "as its child, so window_wait's top-level search sat out its whole "
+              "deadline on the unnamed frame -- and with children=true it found the "
+              "program in 2 ms: \"'xclock' is open: 0x40000a (child of 0x200053)\", "
+              "a handle app_get_text then read back as \"xclock\".  --act windows "
               "listed 14 top-level "
               "windows whose output contained both the ACTIVE and the iconic marker "
               "-- which is what makes this backend's windowStateKnown() an answer "
@@ -425,6 +432,9 @@ ACTS = {
     # 402 ms / 0, era 411 ms / 1.  A positive match was measured once by hand,
     # waiting on a class the desktop really had: "'mate' is open: 0x1a00002 (after
     # 5 ms)" -- first poll, handle back, no witness needed beyond the desktop.
+    # The children=true arm is not exercised by this act (it asks for a window that
+    # is nowhere); it was measured the next day in a nested desktop against a
+    # reparented program, and the linux row carries that record.
     "window_wait": dict(
         args='{"window":"atui-no-such-window","timeout_ms":400}',
         proof="no window matches 'atui-no-such-window' after ~400 ms; "
