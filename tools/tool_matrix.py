@@ -163,15 +163,31 @@ TARGETS = [
     dict(name="os2",    how="box",
          image="build-ow/os2/atui.exe",
          expected=["get_time", "edit_file", "run_command"],
-         note="derived, not measured: no PM mark, so screen_none.cpp and "
-              "appman_none.cpp answer no and the registry offers three tools"),
+         note="measured on the box 2026-12-18 (eCS 4.50): run from the telnet "
+              "session against a scripted endpoint, it registered exactly "
+              "these three tools and get_time answered with the box's clock.  "
+              "No PM mark, so screen_none.cpp and appman_none.cpp answer no -- "
+              "the derivation and the box agree, which is the outcome the "
+              "derivation wanted."),
     dict(name="os2pm",  how="box",
          image="build-ow/os2pm/atui.exe",
          expected=["get_time", "edit_file", "run_command", "screenshot", "windows", "window_wait",
                    "app_launch", "app_close", "app_click", "app_get_text",
                    "app_set_text", "app_send_msg", "app_wait"],
-         note="derived, not measured: the PM backends answer yes to every "
-              "capability; confirm on the box against this list"),
+         note="measured on the box 2026-12-18 against a scripted endpoint, "
+              "with the desktop watched over VNC while it was driven: thirteen "
+              "tools, the same list.  `windows` listed \"atui\", \"CMD.EXE\" "
+              "and \"Desktop\" with handle, position and size; app_get_text "
+              "read \"CMD.EXE\" off a window this image did not open; "
+              "window_wait answered 'cmd' is open after 2 ms and a name nobody "
+              "ever used after 439 ms with 5 windows in the listing; "
+              "screenshot wrote a 1152x864 BMP that came back over FTP "
+              "byte-for-byte and holds the real desktop, not a black frame.  "
+              "It did not read that way to begin with -- every title was empty "
+              "until the seam learned that PM only answers a thread owning a "
+              "message queue (platform/os2pm.h, tools/os2/probe_title.cpp), so "
+              "\"the capability queries answer yes\" was true and the listing "
+              "was still useless."),
 ]
 
 INI = """[app]
@@ -435,6 +451,14 @@ ACTS = {
     # The children=true arm is not exercised by this act (it asks for a window that
     # is nowhere); it was measured the next day in a nested desktop against a
     # reparented program, and the linux row carries that record.
+    #
+    # Both arms were measured on the OS/2 PM box on 2026-12-18: this act's own
+    # miss came back "no window matches 'atui-no-such-window' after 439 ms; the
+    # listing held 5 window(s)", and waiting on a window that really was open
+    # answered "'cmd' is open: 0x800001b3 (after 2 ms)" -- first poll, handle
+    # back.  On that platform the act is a sharper test than it looks, because
+    # a title is exactly what the seam could not read until its thread owned a
+    # message queue: the miss is only a miss once a hit is possible.
     "window_wait": dict(
         args='{"window":"atui-no-such-window","timeout_ms":400}',
         proof="no window matches 'atui-no-such-window' after ~400 ms; "
@@ -451,6 +475,12 @@ ACTS = {
     # that holds text ("0x20072 says \"Ln 1, Col 1\"" -- the status bar, not a
     # title), and a foreign control that holds none ("0x1006e says (nothing)" --
     # notepad's empty edit, which is the empty-answer arm and not a failure).
+    #
+    # The OS/2 PM box joined on 2026-12-18 with the frame arm: "0x800001b3 says
+    # \"CMD.EXE\"", read out of a window another process owns and reads its own
+    # title bar from.  PM has no WM_GETTEXT, so this is not the Windows door
+    # with a different handle on it -- PM keeps the text itself, and answers a
+    # thread that owns a message queue (platform/os2pm.h).
     "app_get_text": dict(
         args='{"handle":"0x1"}',
         proof="no such window (it may have closed since it was listed)"),
