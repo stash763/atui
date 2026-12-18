@@ -30,9 +30,15 @@
 //   * GpiQueryBitmapBits hands rows bottom-up, bytes B-G-R-(-pad):
 //     the flip to the BMP writer's top-down order and the channel swap
 //     are both here, and nothing else is between the box and the file.
-//   * Window titles live on the frame's client child, not on the frame
-//     (every frame read empty); class names come from
-//     WinQueryClassName(HWND) -- the toolkit spells the argument a
+//   * Titles are on the frame, and a thread that owns no PM message queue
+//     reads none of them: every window looked untitled until
+//     tools/os2/probe_title.cpp showed WinQueryWindowText answering
+//     PMERR_NO_MSG_QUEUE and answering `atui`, `CMD.EXE` and `Desktop` on the
+//     same handles once WinCreateMsgQueue had run.  platform/os2pm.h holds the
+//     queue for the calls that need it.  (An earlier round of this file read
+//     titles off the frame's children instead, because that was what an empty
+//     frame left to read; see the note on windowText() below.)  Class names
+//     come from WinQueryClassName(HWND) -- the toolkit spells the argument a
 //     window handle, and the box agrees.
 //   * No global keyboard-focus query exists in the headers this port
 //     links (WinGetFocus is Warp 4 and later; the Watcom set predates
@@ -61,6 +67,9 @@
 #include <string>
 #include <stddef.h>      // size_t, without leaning on <vector> for it
 #include <vector>
+
+#include "platform/os2pm.h"  // PmMessageQueue: what a thread must hold before PM
+                             // answers a question about a window's text
 
 namespace atui {
 namespace platform {
@@ -101,34 +110,25 @@ HWND handleTo( const std::string &handle, bool &ok )
     return (HWND)(ULONG)v;
 }
 
-// Window text: the frame first, then -- measured on the box -- the
-// frame's children, because that is where the title actually lives.
+// Window text, from the frame itself.
+//
+// This used to walk the frame's children as a second chance, on the strength
+// of a measurement that "every frame reads empty" -- and that measurement was
+// this thread with no message queue, which PM answers with
+// PMERR_NO_MSG_QUEUE rather than with the title.  With the queue held (see
+// platform/os2pm.h), the frame answers for itself: `atui`, `CMD.EXE`,
+// `Desktop` (probe_title.cpp, box, 2026-12-18).  A child's text in PM is a
+// control's label, not a title, so promoting one onto the frame entry would
+// be inventing a title -- and would put the listing and app_get_text, which
+// reads the window it was handed and nothing else, permanently at odds.
 std::string windowText( HWND hwnd )
 {
-    const LONG tl = WinQueryWindowTextLength( hwnd );
-    if( tl > 0 )
+    CHAR buf[ 128 ];
+    buf[ 0 ] = '\0';
+    if( WinQueryWindowText( hwnd, (LONG)sizeof buf - 1, buf ) > 0 )
     {
-        CHAR buf[ 128 ];
-        if( WinQueryWindowText( hwnd, (LONG)sizeof buf - 1, buf ) > 0 )
-        {
-            buf[ sizeof buf - 1 ] = '\0';
-            return std::string( buf );
-        }
-    }
-    HWND kid = WinQueryWindow( hwnd, QW_TOP );
-    for( int i = 0; kid != 0 && i < 12; ++i )
-    {
-        const LONG kl = WinQueryWindowTextLength( kid );
-        if( kl > 0 )
-        {
-            CHAR buf[ 128 ];
-            if( WinQueryWindowText( kid, (LONG)sizeof buf - 1, buf ) > 0 )
-            {
-                buf[ sizeof buf - 1 ] = '\0';
-                return std::string( buf );
-            }
-        }
-        kid = WinQueryWindow( kid, QW_NEXT );
+        buf[ sizeof buf - 1 ] = '\0';
+        return std::string( buf );
     }
     return std::string();
 }
@@ -480,6 +480,12 @@ bool listWindows( std::vector<WindowInfo> &out, bool children, bool *cutOff )
     bool cut = false;
     if( anchor() == 0 )
         return false;
+
+    // Held for the whole listing because every entry in it asks a window what
+    // it is called: without a message queue on this thread PM answers the text
+    // call with no title, and the listing that ships is a desktop of unnamed
+    // windows.  See platform/os2pm.h for what was measured.
+    const PmMessageQueue queue;
 
     // QW_TOP answered "the first child" of the desktop on the box, and
     // QW_NEXT walks the rest -- the relationship list in these headers

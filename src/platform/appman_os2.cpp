@@ -26,6 +26,9 @@
 #include <cstring>
 #include <string>
 
+#include "platform/os2pm.h"   // PmMessageQueue: PM answers a thread that owns
+                              // a message queue, and no other
+
 namespace atui {
 namespace platform {
 
@@ -243,10 +246,14 @@ bool appSetWindowText( const std::string &handle,
         error = "no such window (it may have closed since it was listed)";
         return false;
     }
-    // The marshaled system door: PM copies the string across address
-    // spaces for WM_SETTEXT, which is more than this process may ever
-    // do with raw control messages. SPIN controls are known to refuse
-    // it; the refusal comes back as an error, not as silence.
+    // The window text is PM's own record: a thread with no message queue is
+    // answered PMERR_NO_MSG_QUEUE instead of with the text (platform/os2pm.h),
+    // so the queue is taken out before either direction of the call.
+    const PmMessageQueue queue;
+    // The system's own door, not a message this process posts: PM takes the
+    // string and stores it as the window's text, which is more than this
+    // process may ever do with raw control messages. SPIN controls are known
+    // to refuse it; the refusal comes back as an error, not as silence.
     if ( !WinSetWindowText( hwnd, (PSZ)text.c_str() ) )
     {
         error = "set_text: WinSetWindowText refused (SPIN controls "
@@ -290,10 +297,15 @@ bool appQueryWindowText( const std::string &handle,
         return false;
     }
 
-    // The read that is symmetric with WinSetWindowText above: PM marshals
-    // the buffer for WM_GETTEXT exactly as it marshals it for WM_SETTEXT,
-    // so this crosses into another address space through the one door the
-    // system marshals rather than through a raw pointer from this world.
+    // PM answers the text calls out of its own window record -- the box read
+    // `CMD.EXE` and `Desktop` off windows this process has no relationship with
+    // (probe_title.cpp) -- but it answers only a thread that owns a message
+    // queue, so that is taken out first.  See platform/os2pm.h.
+    const PmMessageQueue queue;
+
+    // The read that is symmetric with WinSetWindowText above: the text PM keeps
+    // for the window is the text both directions see, which is what makes a
+    // title written by one program readable by another.
     //
     // The spelling is the one screen_os2.cpp's listing uses and the pmdrive
     // probe drove against live windows: the headers this tree compiles
@@ -302,11 +314,10 @@ bool appQueryWindowText( const std::string &handle,
     // describes would be believing a document over the header the call is
     // compiled against, and PM's SF_TEXT is not in them at all.
     //
-    // What it does not have is a timeout. WinQueryWindowText is a send with
-    // no way to give up, so a target that is not pumping messages holds
-    // this call -- the same exposure setting a window's text already has,
-    // and the reason appQueryTextBounded() answers no on this backend and
-    // the tool says so in its own text.
+    // What has not been measured is whether a target that is not pumping
+    // messages can hold this call open; appQueryTextBounded() answers no on
+    // this backend, and the tool says so in its own text, until something on a
+    // wedged window says otherwise.
     char buf[ kMaxWindowText ];
     buf[ 0 ] = '\0';
     const LONG got = WinQueryWindowText( hwnd, (LONG)kMaxWindowText - 1, buf );
